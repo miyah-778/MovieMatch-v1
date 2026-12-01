@@ -219,9 +219,9 @@ with tab1:
 
             a, b = st.columns(2, gap="medium")
             with a:
-                st.button("❤️ Personalize My Recommendations\nRate movies to match your taste", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
+                st.button("Personalize My Recommendations\nRate movies to match your taste", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
             with b:
-                st.button("🍿 I'm New to Movies\nNo ratings required", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
+                st.button("I'm New to Movies\nNo ratings required", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
 
             if st.session_state.mode == "personal":
                 st.caption("We'll use your ratings to find movies that match your taste.")
