@@ -2,6 +2,13 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics.pairwise import cosine_similarity
 from pathlib import Path
+import re
+
+def display_title(value):
+    if pd.isna(value): return "Title unavailable"
+    text = str(value).strip()
+    match = re.match(r"^(.*), (The|A|An)( \(\d{4}\))?$", text)
+    return f"{match.group(2)} {match.group(1)}{match.group(3) or ''}" if match else text
 
 DISCOVERY_BANDS = {"Deep Cuts": (10, 24), "Hidden Gems": (25, 49), "Under the Radar": (50, 149), "Popular Picks": (150, float("inf"))}
 MIN_QUALITY = 3.5
@@ -20,7 +27,9 @@ class MovieMatch:
             self.movies = pd.read_csv(data_dir / "movies.csv")
             self.has_enrichment = False
         self.movies = self.movies.drop_duplicates("movieId").copy()
+        self.movies["title"] = self.movies["title"].map(display_title)
         if "clean_title" not in self.movies: self.movies["clean_title"] = self.movies["title"].str.replace(r"\s*\(\d{4}\)$", "", regex=True).str.strip()
+        self.movies["clean_title"] = self.movies["clean_title"].map(display_title)
         for col in ["runtime", "overview", "poster_url"]:
             if col not in self.movies: self.movies[col] = np.nan
         self.movies["runtime"] = pd.to_numeric(self.movies["runtime"], errors="coerce")
@@ -123,5 +132,7 @@ class MovieMatch:
         else:
             pool["rank_score"] = pool["popularity_score"]
             pool["recommendation_source"] = "Popularity baseline"
+        pool = pool.replace([np.inf, -np.inf], np.nan)
+        pool = pool.dropna(subset=["rank_score"])
         pool = pool.sort_values(["rank_score", "rating_count"], ascending=False).head(n).reset_index(drop=True)
         return pool, mode
