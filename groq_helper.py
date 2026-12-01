@@ -1,6 +1,14 @@
 
 import logging
 import requests
+import pandas as pd
+
+def safe_text(value):
+    if value is None: return ""
+    try:
+        if pd.isna(value): return ""
+    except (TypeError, ValueError): pass
+    return str(value).strip()
 
 logger = logging.getLogger(__name__)
 
@@ -9,10 +17,10 @@ URL = "https://api.groq.com/openai/v1/chat/completions"
 MODEL = "openai/gpt-oss-20b"
 
 def explain(movie, liked_titles, api_key=None):
-    title = str(movie.get("clean_title") or movie.get("title") or "this movie")
-    genres = str(movie.get("genres") or "").replace("|", ", ")
-    overview = str(movie.get("overview") or "")
-    source = str(movie.get("recommendation_source") or "")
+    title = safe_text(movie.get("clean_title")) or safe_text(movie.get("title")) or "this movie"
+    genres = safe_text(movie.get("genres")).replace("|", ", ") or "not available"
+    overview = safe_text(movie.get("overview"))
+    source = safe_text(movie.get("recommendation_source"))
 
     # Fallback explanation
     if source == "Popularity baseline":
@@ -79,3 +87,4 @@ def explain(movie, liked_titles, api_key=None):
     except (KeyError, IndexError, TypeError, ValueError):
         logger.warning("Groq returned an unexpected response format.")
         return fallback, False
+
