@@ -28,7 +28,7 @@ div.stButton button[kind="primary"], div.stButton button[kind="primary"] * {colo
 div.stButton button[kind="primary"]:hover {background: #75283A !important;}
 div[data-testid="stTabs"] button[aria-selected="true"] {color: #8F3547 !important;}
 
-div.st-key-mode_personal button, div.st-key-mode_beginner button {min-height: 100px; border-radius: 15px !important; white-space: pre-wrap;}
+div.st-key-mode_personal button, div.st-key-mode_beginner button {min-height: 82px; border-radius: 15px !important; white-space: normal;}
 div.st-key-mode_personal button[kind="primary"], div.st-key-mode_beginner button[kind="primary"] {background: #8F3547 !important; border: 2px solid #8F3547 !important;}
 div.st-key-mode_personal button[kind="primary"] *, div.st-key-mode_beginner button[kind="primary"] * {color: #FFFFFF !important;}
 div.st-key-mode_personal button[kind="secondary"], div.st-key-mode_beginner button[kind="secondary"] {background: #FFFFFF !important; border: 1px solid #DED6CD !important;}
@@ -171,11 +171,12 @@ st.session_state.count = int(st.session_state.recommendation_count)
 
 # Header
 st.title("🎬 MovieMatch")
-st.caption("Discover beyond the obvious · Find something worth watching")
-with st.expander("About MovieMatch · How it works & when to be careful"):
-    st.write("Choose your discovery style, viewing time, and number of movies. You can rate at least 3 movies for personalized picks, or skip ratings to explore popular choices.")
-    st.write("Built on the MovieLens movie-rating dataset, with genre information and optional movie details. Ratings reflect the people and movies in that dataset, not everyone's tastes.")
-    st.write("Recommendations are suggestions, not guarantees. New users receive non-personalized picks; niche movies may have limited ratings, and posters, descriptions, or runtimes may be missing or outdated. Check movie details before making plans.")
+st.caption("From crowd favorites to hidden gems, discover movies worth watching.")
+with st.expander("About MovieMatch"):
+    st.markdown("**Great movies deserve to be discovered.** MovieMatch helps you explore movies you might otherwise overlook, while giving lesser-known titles more visibility.")
+    st.markdown("**How it works:** Rate at least 3 movies to match your taste, or explore without ratings. Choose your discovery level, viewing time, and up to 5 recommendations.")
+    st.markdown("**Data:** Built on MovieLens latest-small ratings and movie genres, with additional details from TMDb where available.")
+    st.markdown("**When to be careful:** Recommendations reflect historical ratings, not your current mood. New-user picks are not personalized, niche movies have limited feedback, and some details may be missing or outdated. AI explanations are suggestions, not verified movie facts.")
 
 tab1, tab2 = st.tabs(["🔎 Discover Movies", "🎞️ Your Movie Matches"])
 
@@ -214,19 +215,15 @@ with tab1:
 
         # Step 1: Choose mode
         if step == 1:
-            st.subheader("How would you like to explore?")
-            st.write("Choose your starting point.")
+            st.subheader("How should we find your next movie?")
 
             a, b = st.columns(2, gap="medium")
             with a:
-                st.button("Personalize My Recommendations\nRate movies to match your taste", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
+                st.button("❤️ Match My Taste", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
+                st.caption("Rate movies you've watched")
             with b:
-                st.button("I'm New to Movies\nNo ratings required", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
-
-            if st.session_state.mode == "personal":
-                st.caption("We'll use your ratings to find movies that match your taste.")
-            elif st.session_state.mode == "beginner":
-                st.caption("We'll recommend generally well-rated movies without personal ratings.")
+                st.button("🍿 Surprise Me", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
+                st.caption("Explore without ratings")
 
             st.write("")
             nav, _ = st.columns([1, 3])
