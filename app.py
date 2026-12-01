@@ -275,7 +275,7 @@ with tab1:
         else:
             if st.session_state.mode == "personal":
                 st.subheader("Tell us what you've watched")
-                st.caption("Rate at least 3 movies. A mix of favorites and dislikes helps us learn your taste.")
+                st.caption("Rate at least 3 movies to personalize your matches. Try including movies you liked and disliked (optional).")
                 query = st.text_input("Search a movie you've watched", placeholder="Search by title, e.g. The Matrix", key="movie_search_query").strip()
                 if len(query) >= 2:
                     matches = catalog[(catalog["display_title"].str.contains(query, case=False, regex=False, na=False) | catalog["title"].fillna("").str.contains(query, case=False, regex=False, na=False))].sort_values("display_title").head(15)
@@ -314,18 +314,15 @@ with tab1:
 
                             st.selectbox("Rating", choices, key=key, label_visibility="collapsed", on_change=update_rating, args=(mid,))
 
-                # Rating summary
+                # Compact rating progress
                 count_rated = len(st.session_state.ratings)
-                st.write(f"**{count_rated} movies rated** · 3 minimum")
-
+                st.markdown("**Your ratings**")
+                st.progress(min(count_rated / 3, 1.0))
                 if count_rated >= 3:
-                    st.success("You're ready for personalized recommendations.")
-                    positive = sum(r >= 3.5 for r in st.session_state.ratings.values())
-                    negative = sum(r <= 2.5 for r in st.session_state.ratings.values())
-                    if positive < 2 or negative < 1:
-                        st.caption("Tip: Including two liked movies and one disliked movie can help describe your taste. This is optional.")
+                    st.caption(f"✓ {count_rated} movies rated · Ready for personalized matches")
                 else:
-                    st.warning(f"Rate {3 - count_rated} more movie(s) to continue.")
+                    remaining = 3 - count_rated
+                    st.caption(f"{count_rated} of 3 movies rated · Rate {remaining} more {'movie' if remaining == 1 else 'movies'} to continue")
 
                 if count_rated:
                     with st.expander("Review your ratings"):
@@ -334,15 +331,11 @@ with tab1:
                             left.write(f"{movie_titles.get(mid, mid)} — {value:g} ★")
                             right.button("Remove", key=f"remove_{mid}", on_click=remove_rating, args=(mid,))
 
-                st.caption("Your choices")
-            else:
-                st.subheader("Your choices")
-
-            # Final summary
-            st.write(f"**{'Personalized' if st.session_state.mode == 'personal' else 'New to Movies'}** · {st.session_state.level} · {st.session_state.runtime_choice} · {st.session_state.count} movie(s)")
-
-            if st.session_state.mode == "beginner":
-                st.caption("Based on historical movie ratings, not your personal preferences.")
+            # Compact preference summary
+            st.markdown("**Your movie night**")
+            viewing = "Any length" if st.session_state.runtime_choice == "No time limit" else st.session_state.runtime_choice
+            st.write(f"{st.session_state.level} · {viewing} · {st.session_state.count} {'movie' if st.session_state.count == 1 else 'movies'}")
+            st.caption("Personalized using your ratings" if st.session_state.mode == "personal" else "General picks based on historical audience ratings")
 
             st.write("")
             back, generate, _ = st.columns([1, 2, 2])
