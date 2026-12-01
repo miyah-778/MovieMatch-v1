@@ -27,7 +27,8 @@ class MovieMatch:
             self.movies = pd.read_csv(data_dir / "movies.csv")
             self.has_enrichment = False
         self.movies = self.movies.drop_duplicates("movieId").copy()
-        self.movies["title"] = self.movies["title"].map(display_title)
+        if "display_title" not in self.movies: self.movies["display_title"] = self.movies["title"].map(display_title)
+        else: self.movies["display_title"] = self.movies["display_title"].fillna(self.movies["title"].map(display_title))
         if "clean_title" not in self.movies: self.movies["clean_title"] = self.movies["title"].str.replace(r"\s*\(\d{4}\)$", "", regex=True).str.strip()
         self.movies["clean_title"] = self.movies["clean_title"].map(display_title)
         for col in ["runtime", "overview", "poster_url"]:
