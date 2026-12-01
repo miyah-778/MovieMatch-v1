@@ -1,5 +1,7 @@
 
 from pathlib import Path
+import re
+import logging
 import pandas as pd
 import streamlit as st
 from recommender import MovieMatch, DISCOVERY_BANDS
@@ -117,6 +119,10 @@ def adjust_preferences():
     st.session_state.step = 2
     st.session_state.level_selector = st.session_state.level
 
+def sync_count():
+    st.session_state.count = int(st.session_state.recommendation_count)
+    clear_results()
+
 def current_signature():
     ratings = st.session_state.ratings if st.session_state.mode == "personal" else {}
     return (st.session_state.mode, st.session_state.level, st.session_state.runtime_choice, st.session_state.count, tuple(sorted(ratings.items())))
@@ -139,13 +145,37 @@ def recommendation_label(source):
     return labels.get(source, source or "Recommendation")
 
 # Movie catalog
+def readable_title(value):
+    if not isinstance(value, str) or not value.strip(): return "Title unavailable"
+    value = value.strip()
+    match = re.match(r"^(.*), (The|An|A)(\s*\(\d{4}\))?$", value, re.IGNORECASE)
+    if match: return f"{match.group(2)} {match.group(1)}{match.group(3) or ''}"
+    return value
+
 catalog = model.movies.drop_duplicates("movieId").copy()
-catalog["display_title"] = catalog["title"].fillna(catalog["clean_title"]).astype(str)
+catalog["display_title"] = catalog["title"].where(catalog["title"].notna(), catalog["clean_title"]).map(readable_title)
 movie_titles = dict(zip(catalog["movieId"].astype(int), catalog["display_title"]))
+
+def result_title(movie):
+    mid = movie.get("movieId")
+    try:
+        if int(mid) in movie_titles: return movie_titles[int(mid)]
+    except (ValueError, TypeError): pass
+    return readable_title(movie.get("title") or movie.get("clean_title"))
+
+# Keep one canonical recommendation count across all pages.
+if "recommendation_count" not in st.session_state:
+    st.session_state.recommendation_count = int(st.session_state.count)
+st.session_state.count = int(st.session_state.recommendation_count)
+
 
 # Header
 st.title("🎬 MovieMatch")
-st.caption("Discover beyond the obvious · Personalized movie discovery")
+st.caption("Discover beyond the obvious · Find something worth watching")
+with st.expander("About MovieMatch · How it works & when to be careful"):
+    st.write("Choose your discovery style, viewing time, and number of movies. You can rate at least 3 movies for personalized picks, or skip ratings to explore popular choices.")
+    st.write("Built on the MovieLens movie-rating dataset, with genre information and optional movie details. Ratings reflect the people and movies in that dataset, not everyone's tastes.")
+    st.write("Recommendations are suggestions, not guarantees. New users receive non-personalized picks; niche movies may have limited ratings, and posters, descriptions, or runtimes may be missing or outdated. Check movie details before making plans.")
 
 tab1, tab2 = st.tabs(["🔎 Discover Movies", "🎞️ Your Movie Matches"])
 
@@ -154,22 +184,22 @@ with tab1:
     # Results screen
     if st.session_state.show_results and st.session_state.results is not None and st.session_state.result_signature == current_signature():
         st.header("🎬 Your Movie Matches")
-        st.caption(f"{st.session_state.level} · {st.session_state.runtime_choice} · {st.session_state.result_mode}")
+        st.caption(f"{st.session_state.level} · {st.session_state.runtime_choice} · {st.session_state.count} requested · {st.session_state.result_mode}")
 
         if not st.session_state.results:
             st.warning("No movies match your settings. Try another discovery level or a longer viewing time.")
         else:
-            st.success("Your recommendations are ready!")
+            st.caption(f"Found {len(st.session_state.results)} movie(s) for you.")
 
             if len(st.session_state.results) < st.session_state.count:
                 st.info(f"We found {len(st.session_state.results)} of {st.session_state.count} requested movies.")
 
             for i, movie in enumerate(st.session_state.results, 1):
-                st.markdown(f"### {i}. {movie['clean_title']}")
+                st.markdown(f"### {i}. {result_title(movie)}")
                 st.caption(f"{str(movie.get('genres', '')).replace('|', ' · ')} · {format_runtime(movie.get('runtime'))}")
                 st.caption(recommendation_label(movie.get("recommendation_source", "")))
 
-            st.markdown("**🎞️ Open the Your Movie Matches tab above for posters, descriptions, and explanations.**")
+            st.caption("See posters, descriptions, and explanations in Your Movie Matches above.")
 
         st.write("")
         left, _ = st.columns([1, 3])
@@ -184,7 +214,7 @@ with tab1:
 
         # Step 1: Choose mode
         if step == 1:
-            st.header("How would you like to explore?")
+            st.subheader("How would you like to explore?")
             st.write("Choose your starting point.")
 
             a, b = st.columns(2, gap="medium")
@@ -205,7 +235,7 @@ with tab1:
 
         # Step 2: Discovery preferences
         elif step == 2:
-            st.header("Set your discovery preferences")
+            st.subheader("Set your discovery preferences")
             st.write("Choose the kind of movie experience you're looking for.")
 
             descriptions = {
@@ -225,7 +255,7 @@ with tab1:
             with a:
                 st.selectbox("Available viewing time", ["No time limit", "90 minutes", "120 minutes", "180 minutes"], key="runtime_choice", help="Your time limit is strict. Movies without known runtimes won't appear when a limit is selected.", on_change=clear_results)
             with b:
-                st.slider("Number of recommendations", 1, 5, key="count", on_change=clear_results)
+                st.slider("Number of recommendations", 1, 5, key="recommendation_count", on_change=sync_count)
 
             st.write("")
             back, forward, _ = st.columns([1, 1, 3])
@@ -237,7 +267,7 @@ with tab1:
         # Step 3: Ratings and settings
         else:
             if st.session_state.mode == "personal":
-                st.header("Rate movies you've watched")
+                st.subheader("Rate movies you've watched")
                 st.write("Rate at least **3 movies**. For better matches, try including movies you liked and disliked.")
 
                 # Movie gallery
@@ -256,7 +286,7 @@ with tab1:
                             else:
                                 st.caption("🎞️ Poster unavailable")
 
-                            st.caption(str(movie["clean_title"])[:38])
+                            st.write(movie_titles.get(mid, "Title unavailable"))
                             key = f"rate_{mid}"
                             if key not in st.session_state:
                                 existing = st.session_state.ratings.get(mid)
@@ -272,7 +302,7 @@ with tab1:
                 query = st.text_input("Search movies", placeholder="e.g. Titanic, Inception, The Matrix", key="movie_search_query").strip()
 
                 if len(query) >= 2:
-                    matches = catalog[catalog["display_title"].str.contains(query, case=False, regex=False, na=False)].sort_values("display_title").head(15)
+                    matches = catalog[(catalog["display_title"].str.contains(query, case=False, regex=False, na=False) | catalog["title"].fillna("").str.contains(query, case=False, regex=False, na=False))].sort_values("display_title").head(15)
 
                     if matches.empty:
                         st.info("No movies found. Try another title.")
@@ -308,9 +338,9 @@ with tab1:
                             right.button("Remove", key=f"remove_{mid}", on_click=remove_rating, args=(mid,))
 
                 st.divider()
-                st.subheader("Your discovery settings")
+                st.caption("Your discovery settings")
             else:
-                st.header("Your discovery settings")
+                st.subheader("Your discovery settings")
 
             # Final summary
             st.write(f"**{'Personalized' if st.session_state.mode == 'personal' else 'New to Movies'}** · {st.session_state.level} · {st.session_state.runtime_choice} · {st.session_state.count} movie(s)")
@@ -328,12 +358,18 @@ with tab1:
 
                 if st.button("✨ Find My Movie Matches", type="primary", disabled=not ready, use_container_width=True):
                     ratings = st.session_state.ratings.copy() if st.session_state.mode == "personal" else None
+                    requested = int(st.session_state.recommendation_count)
+                    st.session_state.count = requested
                     runtime = None if st.session_state.runtime_choice == "No time limit" else int(st.session_state.runtime_choice.split()[0])
 
                     try:
                         with st.spinner("Finding your movie matches..."):
-                            results, method = model.recommend(ratings, level=st.session_state.level, n=st.session_state.count, max_runtime=runtime)
-
+                            results, method = model.recommend(ratings, level=st.session_state.level, n=requested, max_runtime=runtime)
+                        if results is None or not isinstance(results, pd.DataFrame):
+                            raise ValueError("The recommendation engine returned no usable results.")
+                        if "movieId" not in results.columns:
+                            raise ValueError("The recommendation results are missing movie identifiers.")
+                        results = results.dropna(subset=["movieId"]).drop_duplicates("movieId").head(requested)
                         st.session_state.results = results.to_dict("records")
                         st.session_state.result_mode = method
                         st.session_state.result_signature = current_signature()
@@ -342,7 +378,8 @@ with tab1:
                         st.rerun()
                     except Exception as e:
                         clear_results()
-                        st.error(f"Could not generate recommendations: {e}")
+                        logging.exception("MovieMatch recommendation failure")
+                        st.error("We couldn't generate your matches right now. Try a different discovery level or a longer viewing time, then try again. If the problem continues, refresh the app.")
 
 # Tab 2: Detailed recommendations
 with tab2:
@@ -353,7 +390,7 @@ with tab2:
         st.warning("No matches yet. Return to Discover Movies to adjust your preferences.")
 
     else:
-        st.header("🎞️ Your Movie Matches")
+        st.subheader("Your Movie Matches")
         st.caption(st.session_state.result_mode)
 
         try:
@@ -377,7 +414,7 @@ with tab2:
                     st.caption("🎞️ Poster unavailable")
 
             with right:
-                st.subheader(f"{i}. {movie['clean_title']}")
+                st.subheader(f"{i}. {result_title(movie)}")
                 st.caption(f"{str(movie.get('genres', '')).replace('|', ' · ')} · {format_runtime(movie.get('runtime'))}")
 
                 source = movie.get("recommendation_source", "")
@@ -388,9 +425,13 @@ with tab2:
 
                 mid = int(movie["movieId"])
                 if st.button("✨ Why this movie?", key=f"explain_{mid}"):
-                    with st.spinner("Preparing your explanation..."):
-                        explanation, ai = explain(movie, liked if source != "Popularity baseline" else [], api_key)
-                    st.session_state.explanations[mid] = (explanation, ai)
+                    try:
+                        with st.spinner("Preparing your explanation..."):
+                            explanation, ai = explain(movie, liked if source != "Popularity baseline" else [], api_key)
+                        st.session_state.explanations[mid] = (explanation, ai)
+                    except Exception:
+                        logging.exception("MovieMatch explanation failure")
+                        st.session_state.explanations[mid] = ("An explanation isn't available right now. You can still explore the movie details or try again later.", False)
 
                 if mid in st.session_state.explanations:
                     explanation, ai = st.session_state.explanations[mid]
@@ -398,4 +439,4 @@ with tab2:
                     if not ai:
                         st.caption("AI explanation unavailable. Showing a general explanation instead.")
 
-        st.info("Want different recommendations? Return to Discover Movies and adjust your settings.")
+        st.caption("Want different picks? Return to Discover Movies and adjust your settings.")
