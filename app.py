@@ -65,7 +65,7 @@ except Exception as e:
 # Session state
 defaults = {
     "step": 1, "mode": None, "ratings": {},
-    "level": "Under the Radar", "runtime_choice": "120 minutes",
+    "level": "Under the Radar", "runtime_choice": "No time limit",
     "count": 3, "results": None, "result_mode": "",
     "result_signature": None, "explanations": {}, "show_results": False
 }
@@ -92,6 +92,9 @@ def next_step():
 
 def previous_step():
     st.session_state.step = max(1, st.session_state.step - 1)
+    if st.session_state.step == 2:
+        st.session_state.pop("count_widget", None)
+        st.session_state.pop("runtime_widget", None)
 
 def update_level():
     st.session_state.level = st.session_state.level_selector
@@ -118,9 +121,15 @@ def adjust_preferences():
     st.session_state.show_results = False
     st.session_state.step = 2
     st.session_state.level_selector = st.session_state.level
+    st.session_state.pop("count_widget", None)
+    st.session_state.pop("runtime_widget", None)
 
 def sync_count():
-    st.session_state.count = int(st.session_state.recommendation_count)
+    st.session_state.count = int(st.session_state.count_widget)
+    clear_results()
+
+def sync_runtime():
+    st.session_state.runtime_choice = st.session_state.runtime_widget
     clear_results()
 
 def current_signature():
@@ -163,10 +172,8 @@ def result_title(movie):
     except (ValueError, TypeError): pass
     return readable_title(movie.get("title") or movie.get("clean_title"))
 
-# Keep one canonical recommendation count across all pages.
-if "recommendation_count" not in st.session_state:
-    st.session_state.recommendation_count = int(st.session_state.count)
-st.session_state.count = int(st.session_state.recommendation_count)
+# Persist preferences separately from widgets that disappear between steps.
+st.session_state.count = max(1, min(5, int(st.session_state.count)))
 
 
 # Header
@@ -219,10 +226,10 @@ with tab1:
 
             a, b = st.columns(2, gap="medium")
             with a:
-                st.button("❤️ Match My Taste", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
+                st.button("Match My Taste", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
                 st.caption("Rate movies you've watched")
             with b:
-                st.button("🍿 Surprise Me", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
+                st.button("Surprise Me", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
                 st.caption("Explore without ratings")
 
             st.write("")
@@ -232,28 +239,31 @@ with tab1:
 
         # Step 2: Discovery preferences
         elif step == 2:
-            st.subheader("Set your discovery preferences")
-            st.write("Choose the kind of movie experience you're looking for.")
-
+            st.subheader("What are you in the mood for?")
+            st.caption("From familiar favorites to unexpected finds.")
             descriptions = {
-                "Popular Picks": "Play it safe — Familiar movies that many viewers have rated and enjoyed.",
-                "Under the Radar": "A little adventurous — Discover movies with a following that you might have overlooked.",
-                "Hidden Gems": "Explore something different — Find lesser-known movies with some positive audience feedback.",
-                "Deep Cuts": "Surprise me — Explore niche movies with limited audience feedback."
+                "Popular Picks": "Well-loved movies with broad appeal.",
+                "Under the Radar": "Good movies you might have missed.",
+                "Hidden Gems": "Lesser-known movies worth discovering.",
+                "Deep Cuts": "Niche picks for curious viewers."
             }
-
+            st.markdown("**Discovery style**")
             if "level_selector" not in st.session_state:
                 st.session_state.level_selector = st.session_state.level
-
-            st.selectbox("How adventurous are you feeling?", list(DISCOVERY_BANDS), key="level_selector", on_change=update_level)
-            st.info(descriptions[st.session_state.level])
-
-            a, b = st.columns(2, gap="medium")
+            st.selectbox("Discovery style", list(DISCOVERY_BANDS), key="level_selector", on_change=update_level, label_visibility="collapsed")
+            st.caption(descriptions[st.session_state.level])
+            st.divider()
+            st.markdown("**Make it yours**")
+            # Restore temporary widget keys every time this step is displayed.
+            if "runtime_widget" not in st.session_state:
+                st.session_state.runtime_widget = st.session_state.runtime_choice
+            if "count_widget" not in st.session_state:
+                st.session_state.count_widget = int(st.session_state.count)
+            a, b = st.columns(2, gap="large")
             with a:
-                st.selectbox("Available viewing time", ["No time limit", "90 minutes", "120 minutes", "180 minutes"], key="runtime_choice", help="Your time limit is strict. Movies without known runtimes won't appear when a limit is selected.", on_change=clear_results)
+                st.selectbox("Viewing time", ["No time limit", "90 minutes", "120 minutes", "180 minutes"], key="runtime_widget", on_change=sync_runtime, help="Choosing a time limit excludes movies with missing runtimes.")
             with b:
-                st.slider("Number of recommendations", 1, 5, key="recommendation_count", on_change=sync_count)
-
+                st.selectbox("Number of movies", [1, 2, 3, 4, 5], key="count_widget", on_change=sync_count)
             st.write("")
             back, forward, _ = st.columns([1, 1, 3])
             with back:
@@ -264,8 +274,21 @@ with tab1:
         # Step 3: Ratings and settings
         else:
             if st.session_state.mode == "personal":
-                st.subheader("Rate movies you've watched")
-                st.write("Rate at least **3 movies**. For better matches, try including movies you liked and disliked.")
+                st.subheader("Tell us what you've watched")
+                st.caption("Rate at least 3 movies. A mix of favorites and dislikes helps us learn your taste.")
+                query = st.text_input("Search a movie you've watched", placeholder="Search by title, e.g. The Matrix", key="movie_search_query").strip()
+                if len(query) >= 2:
+                    matches = catalog[(catalog["display_title"].str.contains(query, case=False, regex=False, na=False) | catalog["title"].fillna("").str.contains(query, case=False, regex=False, na=False))].sort_values("display_title").head(15)
+                    if matches.empty:
+                        st.info("No matching movie found. Try fewer words or another spelling.")
+                    else:
+                        ids = matches["movieId"].astype(int).tolist()
+                        selected = st.selectbox("Movie", ids, format_func=lambda mid: movie_titles[mid], key=f"search_{query.lower()}")
+                        rating = st.selectbox("Your rating", [None] + [x/2 for x in range(10, 0, -1)], format_func=lambda x: "Choose a rating" if x is None else f"{x:g} ★", key="search_rating")
+                        if st.button("Add rating", key="add_search", disabled=rating is None):
+                            add_search_rating(selected, rating)
+                            st.success(f"Added {movie_titles[selected]} — {rating:g} ★")
+                st.caption("Or choose from these familiar movies")
 
                 # Movie gallery
                 top_ids = model.popularity.sort_values("rating_count", ascending=False).head(20).index
@@ -291,29 +314,6 @@ with tab1:
 
                             st.selectbox("Rating", choices, key=key, label_visibility="collapsed", on_change=update_rating, args=(mid,))
 
-                # Search additional movies
-                st.divider()
-                st.subheader("Can't find a movie you've watched?")
-                st.caption("Search by title, select a movie, and add your rating.")
-
-                query = st.text_input("Search movies", placeholder="e.g. Titanic, Inception, The Matrix", key="movie_search_query").strip()
-
-                if len(query) >= 2:
-                    matches = catalog[(catalog["display_title"].str.contains(query, case=False, regex=False, na=False) | catalog["title"].fillna("").str.contains(query, case=False, regex=False, na=False))].sort_values("display_title").head(15)
-
-                    if matches.empty:
-                        st.info("No movies found. Try another title.")
-                    else:
-                        ids = matches["movieId"].astype(int).tolist()
-                        selected = st.selectbox("Select a movie", ids, format_func=lambda mid: movie_titles[mid], key=f"search_{query.lower()}")
-                        rating = st.selectbox("Your rating", [None] + [x/2 for x in range(10, 0, -1)], format_func=lambda x: "Select a rating..." if x is None else f"{x:g} ★", key="search_rating")
-
-                        if st.button("＋ Add to My Ratings", key="add_search", type="primary", disabled=rating is None):
-                            add_search_rating(selected, rating)
-                            st.success(f"Added {movie_titles[selected]} — {rating:g} ★")
-                else:
-                    st.caption("Enter at least two characters to search.")
-
                 # Rating summary
                 count_rated = len(st.session_state.ratings)
                 st.write(f"**{count_rated} movies rated** · 3 minimum")
@@ -334,10 +334,9 @@ with tab1:
                             left.write(f"{movie_titles.get(mid, mid)} — {value:g} ★")
                             right.button("Remove", key=f"remove_{mid}", on_click=remove_rating, args=(mid,))
 
-                st.divider()
-                st.caption("Your discovery settings")
+                st.caption("Your choices")
             else:
-                st.subheader("Your discovery settings")
+                st.subheader("Your choices")
 
             # Final summary
             st.write(f"**{'Personalized' if st.session_state.mode == 'personal' else 'New to Movies'}** · {st.session_state.level} · {st.session_state.runtime_choice} · {st.session_state.count} movie(s)")
@@ -353,9 +352,9 @@ with tab1:
             with generate:
                 ready = st.session_state.mode == "beginner" or len(st.session_state.ratings) >= 3
 
-                if st.button("✨ Find My Movie Matches", type="primary", disabled=not ready, use_container_width=True):
+                if st.button("Find My Matches", type="primary", disabled=not ready, use_container_width=True):
                     ratings = st.session_state.ratings.copy() if st.session_state.mode == "personal" else None
-                    requested = int(st.session_state.recommendation_count)
+                    requested = int(st.session_state.count)
                     st.session_state.count = requested
                     runtime = None if st.session_state.runtime_choice == "No time limit" else int(st.session_state.runtime_choice.split()[0])
 
