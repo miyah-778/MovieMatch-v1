@@ -4,7 +4,7 @@ import re
 import logging
 import pandas as pd
 import streamlit as st
-from recommender import MovieMatch, DISCOVERY_BANDS
+from recommender import MovieMatch, DISCOVERY_BANDS, display_title
 from groq_helper import explain
 
 # Page setup
@@ -153,7 +153,7 @@ def readable_title(value):
     return value
 
 catalog = model.movies.drop_duplicates("movieId").copy()
-catalog["display_title"] = catalog["title"].where(catalog["title"].notna(), catalog["clean_title"]).map(readable_title)
+catalog["display_title"] = catalog["display_title"].fillna(catalog["title"].map(display_title)) if "display_title" in catalog else catalog["title"].where(catalog["title"].notna(), catalog["clean_title"]).map(display_title)
 movie_titles = dict(zip(catalog["movieId"].astype(int), catalog["display_title"]))
 
 def result_title(movie):
