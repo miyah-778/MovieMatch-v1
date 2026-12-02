@@ -52,6 +52,7 @@ div.st-key-continue_step1 button:disabled {background: #F0EAE2 !important; opaci
 """, unsafe_allow_html=True)
 
 # Load recommendation engine
+# Reuse the loaded engine across Streamlit reruns instead of rebuilding it each time.
 @st.cache_resource
 def load_model():
     return MovieMatch(Path(__file__).resolve().parent / "data")
@@ -63,6 +64,7 @@ except Exception as e:
     st.stop()
 
 # Session state
+# Keep the user's choices and ratings as they move between screens.
 defaults = {
     "step": 1, "mode": None, "ratings": {},
     "level": "Under the Radar", "runtime_choice": "No time limit",
@@ -75,6 +77,7 @@ for key, value in defaults.items():
         st.session_state[key] = value
 
 # Helper functions
+# Old matches no longer apply once the user changes a preference or rating.
 def clear_results():
     st.session_state.results = None
     st.session_state.result_mode = ""
@@ -124,6 +127,7 @@ def adjust_preferences():
     st.session_state.pop("count_widget", None)
     st.session_state.pop("runtime_widget", None)
 
+# Save widget choices separately so they survive when the widgets disappear.
 def sync_count():
     st.session_state.count = int(st.session_state.count_widget)
     clear_results()
@@ -132,6 +136,7 @@ def sync_runtime():
     st.session_state.runtime_choice = st.session_state.runtime_widget
     clear_results()
 
+# Compare the current choices with those used to generate the saved results.
 def current_signature():
     ratings = st.session_state.ratings if st.session_state.mode == "personal" else {}
     return (st.session_state.mode, st.session_state.level, st.session_state.runtime_choice, st.session_state.count, tuple(sorted(ratings.items())))
@@ -161,6 +166,7 @@ def readable_title(value):
     if match: return f"{match.group(2)} {match.group(1)}{match.group(3) or ''}"
     return value
 
+# Use movie IDs to look up consistent, full display titles.
 catalog = model.movies.drop_duplicates("movieId").copy()
 catalog["display_title"] = catalog["display_title"].fillna(catalog["title"].map(display_title)) if "display_title" in catalog else catalog["title"].where(catalog["title"].notna(), catalog["clean_title"]).map(display_title)
 movie_titles = dict(zip(catalog["movieId"].astype(int), catalog["display_title"]))
@@ -277,6 +283,7 @@ with tab1:
                 st.subheader("Tell us what you've watched")
                 st.caption("Rate at least 3 movies to personalize your matches. Try including movies you liked and disliked (optional).")
                 query = st.text_input("Search a movie you've watched", placeholder="Search by title, e.g. The Matrix", key="movie_search_query").strip()
+                # Search both the cleaned and original titles, without treating input as regex.
                 if len(query) >= 2:
                     matches = catalog[(catalog["display_title"].str.contains(query, case=False, regex=False, na=False) | catalog["title"].fillna("").str.contains(query, case=False, regex=False, na=False))].sort_values("display_title").head(15)
                     if matches.empty:
@@ -291,6 +298,7 @@ with tab1:
                 st.caption("Or choose from these familiar movies")
 
                 # Movie gallery
+                # Start with frequently rated movies so users can recognize titles more easily.
                 top_ids = model.popularity.sort_values("rating_count", ascending=False).head(20).index
                 gallery = catalog[catalog["movieId"].isin(top_ids)].set_index("movieId").reindex(top_ids).dropna(subset=["clean_title"]).reset_index()
                 choices = ["Not watched"] + [f"{x/2:g} ★" for x in range(10, 0, -1)]
@@ -308,6 +316,7 @@ with tab1:
 
                             st.write(movie_titles.get(mid, "Title unavailable"))
                             key = f"rate_{mid}"
+                            # Restore saved ratings when the gallery is shown again.
                             if key not in st.session_state:
                                 existing = st.session_state.ratings.get(mid)
                                 st.session_state[key] = f"{existing:g} ★" if existing else "Not watched"
@@ -343,6 +352,7 @@ with tab1:
                 st.button("← Back", on_click=previous_step, use_container_width=True)
 
             with generate:
+                # Only the personalized path requires at least three ratings.
                 ready = st.session_state.mode == "beginner" or len(st.session_state.ratings) >= 3
 
                 if st.button("Find My Matches", type="primary", disabled=not ready, use_container_width=True):
@@ -354,6 +364,7 @@ with tab1:
                     try:
                         with st.spinner("Finding your movie matches..."):
                             results, method = model.recommend(ratings, level=st.session_state.level, n=requested, max_runtime=runtime)
+                        # Check the returned results before showing them as successful matches.
                         if results is None or not isinstance(results, pd.DataFrame):
                             raise ValueError("The recommendation engine returned no usable results.")
                         if "movieId" not in results.columns:
@@ -382,6 +393,7 @@ with tab2:
         st.subheader("Your Movie Matches")
         st.caption(st.session_state.result_mode)
 
+        # The API key is optional; recommendations still work without AI explanations.
         try:
             api_key = st.secrets.get("GROQ_API_KEY")
         except Exception:
@@ -413,6 +425,7 @@ with tab2:
                 st.write(overview if isinstance(overview, str) and overview.strip() else "Synopsis unavailable.")
 
                 mid = int(movie["movieId"])
+                # Request explanations only when asked, then keep them for later reruns.
                 if st.button("✨ Why this movie?", key=f"explain_{mid}"):
                     try:
                         with st.spinner("Preparing your explanation..."):
