@@ -3,6 +3,7 @@ import logging
 import requests
 import pandas as pd
 
+# Keep missing metadata out of the prompt and user-facing explanation.
 def safe_text(value):
     if value is None: return ""
     try:
@@ -22,6 +23,7 @@ def explain(movie, liked_titles, api_key=None):
     overview = safe_text(movie.get("overview"))
     source = safe_text(movie.get("recommendation_source"))
 
+    # Prepare a method-specific explanation before calling the API.
     # Fallback explanation
     if source == "Popularity baseline":
         fallback = f"{title} was selected based on historical audience ratings within your chosen discovery category. Its genres include {genres}. This recommendation is not personalized."
@@ -36,6 +38,7 @@ def explain(movie, liked_titles, api_key=None):
         logger.warning("Groq API key is missing.")
         return fallback, False
 
+    # Give the AI only available movie details and relevant preference context.
     # Generate AI explanation
     try:
         context = f"Movies the user liked: {', '.join(liked_titles[:8])}." if liked_titles and source != "Popularity baseline" else "No personal viewing preferences are available."
@@ -51,6 +54,7 @@ def explain(movie, liked_titles, api_key=None):
             "Do not claim to know user preferences unless they were provided."
         )
 
+        # Set a timeout so an unavailable API does not leave the user waiting indefinitely.
         response = requests.post(
             URL,
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
@@ -67,6 +71,7 @@ def explain(movie, liked_titles, api_key=None):
         if response.status_code != 200:
             logger.warning("Groq API returned HTTP %s: %s", response.status_code, response.text[:300])
 
+        # Check that the response is successful and contains a usable explanation.
         response.raise_for_status()
         answer = response.json()["choices"][0]["message"]["content"]
 
@@ -76,6 +81,7 @@ def explain(movie, liked_titles, api_key=None):
 
         return answer.strip(), True
 
+    # Keep the recommendation usable even when the explanation service fails.
     except requests.Timeout:
         logger.warning("Groq request timed out.")
         return fallback, False
