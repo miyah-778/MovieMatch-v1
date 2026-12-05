@@ -186,10 +186,10 @@ st.session_state.count = max(1, min(5, int(st.session_state.count)))
 st.title("🎬 MovieMatch")
 st.caption("From crowd favorites to hidden gems, discover movies worth watching.")
 with st.expander("About MovieMatch"):
-    st.markdown("**Great movies deserve to be discovered.** MovieMatch helps you explore movies you might otherwise overlook, while giving lesser-known titles more visibility.")
+    st.markdown("**Great movies deserve to be discovered.** MovieMatch helps you find movies that match your taste while giving lesser-known titles more visibility.")
     st.markdown("**How it works:** Rate at least 3 movies to match your taste, or explore without ratings. Choose your discovery level, viewing time, and up to 5 recommendations.")
-    st.markdown("**Data:** Built on MovieLens latest-small ratings and movie genres, with additional details from TMDb where available.")
-    st.markdown("**When to be careful:** Recommendations reflect historical ratings, not your current mood. New-user picks are not personalized, niche movies have limited feedback, and some details may be missing or outdated. AI explanations are suggestions, not verified movie facts.")
+    st.markdown("**Our data:** Built on the MovieLens latest-small dataset, with 100,836 ratings from 610 viewers across 9,742 movies. Movies span 1902 to 2018, with ratings collected between 1996 and 2018. Additional movie details come from TMDb.")
+    st.markdown("**When to be careful:** Our data reflects historical viewing preferences and does not include recent releases after 2018. Recommendations may be less reliable for niche tastes or users with few ratings. Some movie details may be missing, and AI explanations are not verified movie facts.")
 
 tab1, tab2 = st.tabs(["🔎 Discover Movies", "🎞️ Your Movie Matches"])
 
