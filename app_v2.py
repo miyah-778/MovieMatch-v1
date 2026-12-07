@@ -49,13 +49,13 @@ div.st-key-mode_personal button p, div.st-key-mode_beginner button p {font-size:
 [data-testid="stFormSubmitButton"] button[kind="primary"] {background:#8F3547 !important; border-color:#8F3547 !important; color:#FFFFFF !important;}
 [data-testid="stFormSubmitButton"] button[kind="primary"] * {color:#FFFFFF !important;}
 [data-testid="stFormSubmitButton"] button[kind="primary"]:hover {background:#75283A !important;}
-/* Continue buttons */
-div.st-key-continue_step1 button, div.st-key-continue_step2 button {background: #FFFFFF !important; border: 1px solid #DED6CD !important;}
-div.st-key-continue_step1 button *, div.st-key-continue_step2 button * {color: #292725 !important;}
-div.st-key-continue_step1 button:hover, div.st-key-continue_step2 button:hover {background: #FFFFFF !important; border: 2px solid #8F3547 !important;}
-div.st-key-continue_step1 button:hover *, div.st-key-continue_step2 button:hover * {color: #8F3547 !important;}
-div.st-key-continue_step1 button:disabled {background: #F0EAE2 !important; opacity: 0.7;}
-
+/* Keep navigation buttons aligned and feedback controls compact. */
+.stApp div.stButton button:disabled {background:#E8E1DA !important; border-color:#DED6CD !important; color:#746D66 !important;}
+.stApp div.stButton button:disabled * {color:#746D66 !important; -webkit-text-fill-color:#746D66 !important;}
+.stApp div.stButton button[kind="primary"]:not(:disabled) * {color:white !important; -webkit-text-fill-color:white !important;}
+.st-key-feedback_panel [data-testid="stVerticalBlock"] {gap:0.55rem;}
+.st-key-feedback_panel [data-testid="stCaptionContainer"] p {margin:0 !important;}
+.st-key-feedback_panel [data-testid="stRadio"] {margin-bottom:0 !important;}
 /* Progress tracker */
 .mm-progress {max-width: 340px; margin: 8px 0 26px;}
 .mm-progress-header {display: flex; justify-content: space-between; margin-bottom: 9px; font-size: 13px; color: #746D66;}
@@ -331,16 +331,19 @@ def render_feedback(n):
         logging.exception("Feedback storage unavailable")
         st.warning("Feedback storage is unavailable. Your matches are still available; try submitting later.")
         return
-    with st.form(f"feedback_{fid}"):
-        watched = st.selectbox(f"How many of these {n} movies had you already watched?", [None] + list(range(n + 1)), format_func=lambda x: "Choose a number" if x is None else str(x))
-        stars = st.radio("Overall, how satisfied are you with these recommendations?", [1, 2, 3, 4, 5], index=None, horizontal=True, format_func=lambda x: f"{x} ★")
+    with st.container(border=True, key="feedback_panel"):
+        # Live widgets let us enable submission only after all three answers are chosen.
+        watched = st.selectbox(f"How many of these {n} movies had you already watched?", [None] + list(range(n + 1)), format_func=lambda x: "Choose a number" if x is None else str(x), key=f"watched_{fid}")
+        stars = st.radio("Overall, how satisfied are you with these recommendations?", [1, 2, 3, 4, 5], index=None, horizontal=True, format_func=lambda x: f"{x} ★", key=f"overall_{fid}")
         st.caption("1 = very dissatisfied · 5 = very satisfied")
         # Keep overall satisfaction comparable, but ask about the goal of each mode too.
         question = "How well do these movies match your personal taste?" if st.session_state.mode == "personal" else "How interesting are these movies to you as new discoveries?"
-        specific = st.radio(question, [1, 2, 3, 4, 5], index=None, horizontal=True, format_func=lambda x: f"{x} ★")
+        specific = st.radio(question, [1, 2, 3, 4, 5], index=None, horizontal=True, format_func=lambda x: f"{x} ★", key=f"specific_{fid}")
         st.caption("1 = Not at all · 5 = Extremely")
-        _, submit = st.columns([2, 1])
-        if submit.form_submit_button("Submit Feedback", type="primary", use_container_width=True):
+        status, submit = st.columns([2, 1])
+        answered = sum(x is not None for x in (watched, stars, specific))
+        status.caption(f"{answered} of 3 questions answered")
+        if submit.button("Submit Feedback", icon=":material/send:", key=f"submit_{fid}", type="primary", disabled=answered != 3, use_container_width=True):
             if watched is None or stars is None or specific is None:
                 st.warning("Choose a watched count and answer both rating questions before submitting.")
             else:
@@ -401,24 +404,25 @@ def render_monitoring():
     df["Watched share"] = pd.cut(df.watched / df.returned, [-0.01, 0, .5, .999999, 1], labels=["0%", "1–50%", "51–99%", "100%"])
     st.markdown(f"**1. Satisfaction distribution: {selected}** · Responses by stars and previously watched share.")
     dist = pd.crosstab(df.stars, df["Watched share"]).reindex(index=range(1, 6), columns=["0%", "1–50%", "51–99%", "100%"], fill_value=0)
-    st.bar_chart(dist)
-    st.write("")
+    st.bar_chart(dist, height=260)
+    st.divider()
     st.markdown(f"**2. Satisfaction by discovery style: {selected}** · Average satisfaction and response count.")
     summary = df.groupby("style").stars.agg(["mean", "count"]).rename(columns={"mean": "Average stars", "count": "Responses"})
-    st.bar_chart(summary[["Average stars"]], horizontal=True)
+    st.bar_chart(summary[["Average stars"]], horizontal=True, height=260)
     st.caption("Responses by style: " + " · ".join(f"{style}: {int(row['Responses'])}" for style, row in summary.iterrows()))
-    st.write("")
+    st.divider()
     st.markdown(f"**3. Satisfaction over time: {selected}** · Daily average against the selected benchmark.")
     df["day"] = pd.to_datetime(df.timestamp, errors="coerce", utc=True).dt.date
     trend = df.groupby("day").stars.mean().rename("Average stars").to_frame()
     if len(trend) >= 2:
         trend["Benchmark"] = threshold
-        st.line_chart(trend)
+        st.line_chart(trend, height=260)
     else:
         st.caption("Collect feedback on more than one day to see a trend.")
+    st.divider()
     st.markdown(f"**4. Satisfaction by previously watched share: {selected}**")
     watched_summary = df.groupby("Watched share", observed=True).stars.agg(["mean", "count"])
-    st.bar_chart(watched_summary[["mean"]].rename(columns={"mean": "Average stars"}), horizontal=True)
+    st.bar_chart(watched_summary[["mean"]].rename(columns={"mean": "Average stars"}), horizontal=True, height=260)
     st.caption("Responses by watched share: " + " · ".join(f"{group}: {int(row['count'])}" for group, row in watched_summary.iterrows()))
     st.caption("Feedback is voluntary and list-level; it is not a movie rating or evidence of viewing caused by MovieMatch.")
 
@@ -442,9 +446,9 @@ with viewer_tab:
     if st.session_state.show_results and st.session_state.results is not None and st.session_state.result_signature == current_signature():
         render_results()
         st.divider()
-        a, b = st.columns(2)
-        a.button("Adjust My Preferences", on_click=adjust_preferences, use_container_width=True)
-        b.button("Start Over", on_click=start_over, use_container_width=True)
+        a, b, _ = st.columns([1, 2, 2])
+        a.button("Adjust Preferences", on_click=adjust_preferences, use_container_width=True)
+        b.button("Start Over", type="primary", on_click=start_over, use_container_width=True)
 
     # Onboarding screen
     else:
@@ -465,7 +469,7 @@ with viewer_tab:
             st.write("")
             nav, _ = st.columns([1, 3])
             with nav:
-                st.button("Continue →", key="continue_step1", disabled=st.session_state.mode is None, on_click=next_step, use_container_width=True)
+                st.button("Continue →", key="continue_step1", type="primary", disabled=st.session_state.mode is None, on_click=next_step, use_container_width=True)
 
         # Step 2: Discovery preferences
         elif step == 2:
@@ -498,11 +502,11 @@ with viewer_tab:
             with b:
                 st.selectbox("Number of movies", [1, 2, 3, 4, 5], key="count_widget", on_change=sync_count)
             st.write("")
-            back, forward, _ = st.columns([1, 1, 3])
+            back, forward, _ = st.columns([1, 2, 2])
             with back:
                 st.button("← Back", on_click=previous_step, use_container_width=True)
             with forward:
-                st.button("Continue →", key="continue_step2", on_click=next_step, use_container_width=True)
+                st.button("Continue →", key="continue_step2", type="primary", on_click=next_step, use_container_width=True)
 
         # Step 3: Ratings and settings
         else:
