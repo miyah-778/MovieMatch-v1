@@ -5,6 +5,8 @@ import logging
 import sqlite3
 import uuid
 import json
+from contextlib import closing
+import streamlit.components.v1 as components
 from datetime import datetime, timezone
 import pandas as pd
 import streamlit as st
@@ -38,6 +40,10 @@ div.st-key-mode_personal button[kind="primary"] *, div.st-key-mode_beginner butt
 div.st-key-mode_personal button[kind="secondary"], div.st-key-mode_beginner button[kind="secondary"] {background: #FFFFFF !important; border: 1px solid #DED6CD !important;}
 div.st-key-mode_personal button[kind="secondary"] *, div.st-key-mode_beginner button[kind="secondary"] * {color: #292725 !important;}
 
+div.st-key-nav_viewer button, div.st-key-nav_staff button {min-height:54px; border-radius:12px 12px 4px 4px !important;}
+div.st-key-nav_viewer button[kind="primary"], div.st-key-nav_staff button[kind="primary"] {box-shadow:0 4px 0 #672638;}
+div.st-key-mode_personal button strong, div.st-key-mode_beginner button strong {font-size:1.25rem;}
+div.st-key-mode_personal button p, div.st-key-mode_beginner button p {font-size:.85rem; font-weight:400;}
 /* Continue buttons */
 div.st-key-continue_step1 button, div.st-key-continue_step2 button {background: #FFFFFF !important; border: 1px solid #DED6CD !important;}
 div.st-key-continue_step1 button *, div.st-key-continue_step2 button * {color: #292725 !important;}
@@ -96,10 +102,15 @@ def select_mode(value):
         st.session_state.mode = value
         clear_results()
 
+def request_top():
+    st.session_state.scroll_top = True
+
 def next_step():
+    request_top()
     st.session_state.step = min(3, st.session_state.step + 1)
 
 def previous_step():
+    request_top()
     st.session_state.step = max(1, st.session_state.step - 1)
     if st.session_state.step == 2:
         st.session_state.pop("count_widget", None)
@@ -128,6 +139,7 @@ def add_search_rating(mid, rating):
     clear_results()
 
 def adjust_preferences():
+    request_top()
     st.session_state.show_results = False
     st.session_state.step = 2
     st.session_state.level_selector = st.session_state.level
@@ -204,15 +216,16 @@ def save_feedback(fid, watched, stars):
     n = len(rows)
     if not fid or not 1 <= n <= 5 or not isinstance(watched, int) or not 0 <= watched <= n or stars not in range(1, 6):
         raise ValueError("Invalid feedback")
-    with connect_feedback() as con:
+    with closing(connect_feedback()) as con, con:
         cur = con.execute("INSERT OR IGNORE INTO feedback VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (fid, datetime.now(timezone.utc).isoformat(), st.session_state.level, st.session_state.result_mode, json.dumps([int(m["movieId"]) for m in rows]), st.session_state.count, n, watched, stars, MODEL_VERSION))
         return cur.rowcount == 1
 
 def feedback_exists(fid):
-    with connect_feedback() as con:
+    with closing(connect_feedback()) as con, con:
         return con.execute("SELECT 1 FROM feedback WHERE id = ?", (fid,)).fetchone() is not None
 
 def start_over():
+    request_top()
     clear_results()
     st.session_state.step = 1
     st.session_state.mode = None
@@ -305,7 +318,8 @@ def render_feedback(n):
         watched = st.selectbox(f"How many of these {n} movies had you already watched?", [None] + list(range(n + 1)), format_func=lambda x: "Choose a number" if x is None else str(x))
         stars = st.radio("Overall, how satisfied are you with these recommendations?", [1, 2, 3, 4, 5], index=None, horizontal=True, format_func=lambda x: f"{x} ★")
         st.caption("1 = very dissatisfied · 5 = very satisfied")
-        if st.form_submit_button("Submit feedback", type="primary"):
+        _, submit = st.columns([2, 1])
+        if submit.form_submit_button("Submit Feedback", type="primary", use_container_width=True):
             if watched is None or stars is None:
                 st.warning("Choose both a watched count and an overall rating before submitting.")
             else:
@@ -317,12 +331,12 @@ def render_feedback(n):
                     st.error("We couldn't save your feedback. Please try again; your recommendations are unchanged.")
 
 def render_monitoring():
-    st.subheader("Model monitoring")
-    st.caption("For technical staff · Review satisfaction and discovery performance, investigate potential drift, and assess whether model improvements are needed.")
-    st.caption("Classroom demo: aggregate feedback only. This tab is not access-controlled. Local storage may reset on redeployment.")
-    threshold = st.slider("Average satisfaction benchmark", 1.0, 5.0, 4.0, 0.1, key="monitor_threshold")
+    st.markdown("**For technical staff**")
+    st.caption("Monitor viewer feedback, investigate potential drift, and assess opportunities to improve the model.")
+    st.caption("Aggregate dashboard is public. Local feedback storage may reset on redeployment; export a backup regularly.")
+    threshold = st.slider("Average satisfaction benchmark (set by technical staff)", 1.0, 5.0, 4.0, 0.1, key="monitor_threshold", help="30 responses is an operational minimum, not a statistical guarantee. Satisfaction alone cannot establish drift.")
     try:
-        with connect_feedback() as con:
+        with closing(connect_feedback()) as con, con:
             df = pd.read_sql_query("SELECT * FROM feedback", con)
     except Exception:
         logging.exception("Monitoring read failed")
@@ -340,23 +354,29 @@ def render_monitoring():
     cols = st.columns(4)
     for col, label, value in zip(cols, ["Average satisfaction", "Responses", "Already watched", "Not previously watched"], [f"{avg:.2f} / 5", len(df), f"{watched_share:.0%}", f"{1-watched_share:.0%}"]):
         col.metric(label, value)
-    if len(df) < MIN_FEEDBACK:
-        st.info(f"Insufficient feedback ({len(df)}/{MIN_FEEDBACK}). Continue collecting responses before assessing performance.")
-    elif avg >= threshold:
-        st.success("Satisfaction meets the benchmark. Continue monitoring; this does not rule out drift.")
+    if avg >= threshold:
+        st.success("Satisfaction meets the benchmark." + (" Limited feedback so far; continue collecting responses." if len(df) < MIN_FEEDBACK else " Continue monitoring."))
+    elif len(df) < MIN_FEEDBACK:
+        st.info(f"Below benchmark, but insufficient feedback ({len(df)}/{MIN_FEEDBACK}). Continue collecting responses.")
     else:
-        st.error("Satisfaction is below the benchmark. Review feedback, data quality and changes in user preferences before deciding whether to update the model.")
-    st.caption("The 30-response minimum is a demo rule, not a statistical guarantee. Satisfaction alone cannot establish data drift.")
+        st.error("Model review recommended. Investigate feedback, data quality and potential changes in viewer preferences before updating the model.")
+    st.download_button("Export feedback CSV", df.to_csv(index=False).encode("utf-8"), "moviematch_feedback.csv", "text/csv")
+    st.divider()
     df["Watched share"] = pd.cut(df.watched / df.returned, [-0.01, 0, .5, .999999, 1], labels=["0%", "1–50%", "51–99%", "100%"])
-    st.markdown("**Satisfaction distribution**")
-    st.caption("Number of responses by overall star rating, grouped by previously watched share.")
-    dist = pd.crosstab(df.stars, df["Watched share"]).reindex(index=range(1, 6), columns=["0%", "1–50%", "51–99%", "100%"], fill_value=0)
-    st.bar_chart(dist)
-    st.markdown("**By discovery style**")
-    summary = df.groupby("style").stars.agg(["mean", "count"]).rename(columns={"mean": "Average stars", "count": "Responses"})
-    st.dataframe(summary.round(2), use_container_width=True)
-    st.bar_chart(summary[["Average stars"]])
-    st.markdown("**Satisfaction over time**")
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.markdown("**Satisfaction distribution**")
+        st.caption("Responses by stars and previously watched share.")
+        dist = pd.crosstab(df.stars, df["Watched share"]).reindex(index=range(1, 6), columns=["0%", "1–50%", "51–99%", "100%"], fill_value=0)
+        st.bar_chart(dist)
+    with right:
+        st.markdown("**By discovery style**")
+        st.caption("Average satisfaction and response count.")
+        summary = df.groupby("style").stars.agg(["mean", "count"]).rename(columns={"mean": "Average stars", "count": "Responses"})
+        st.bar_chart(summary[["Average stars"]], horizontal=True)
+        st.dataframe(summary.round(2), use_container_width=True)
+    st.divider()
+    st.markdown("**Satisfaction over time** · Daily average against the selected benchmark.")
     df["day"] = pd.to_datetime(df.timestamp, errors="coerce", utc=True).dt.date
     trend = df.groupby("day").stars.mean().rename("Average stars").to_frame()
     if len(trend) >= 2:
@@ -375,16 +395,29 @@ with st.expander("About MovieMatch"):
     st.markdown("**Data:** MovieLens latest-small: 100,836 ratings from 610 viewers across 9,742 movies. Known release years span 1902–2018; ratings were collected in 1996–2018. Additional details come from TMDb. Recent releases are not covered.")
     st.markdown("**When to be careful:** Recommendations reflect historical ratings, not your current mood. New-user picks are not personalized, niche movies have limited feedback, and some details may be missing or outdated. AI explanations are suggestions, not verified movie facts.")
 
-tab1, tab2 = st.tabs(["Discover Movies", "Model Monitoring"])
+if st.session_state.pop("scroll_top", False):
+    components.html("""<script>try {const d=window.parent.document; const e=d.querySelector('[data-testid=stMain]'); if(e)e.scrollTo(0,0); window.parent.scrollTo(0,0);} catch(e) {}</script>""", height=0)
 
-with tab1:
+# Only render the selected page; preferences survive hidden widgets.
+if "page" not in st.session_state: st.session_state.page = "viewer"
+def navigate(page):
+    st.session_state.page = page
+    request_top()
+a, b = st.columns(2)
+for col, page, label in [(a,"viewer",":material/movie: Discover Movies"),(b,"staff",":material/monitoring: Model Monitoring")]:
+    col.button(label, key="nav_"+page, type="primary" if st.session_state.page == page else "secondary", on_click=navigate, args=(page,), use_container_width=True)
+
+
+if st.session_state.page == "viewer":
 
     st.caption("For viewers · Find movies that fit your taste and how far you want to explore.")
     # Keep the full results and feedback in the same viewer journey.
     if st.session_state.show_results and st.session_state.results is not None and st.session_state.result_signature == current_signature():
         render_results()
-        st.button("Adjust my preferences", on_click=adjust_preferences)
-        st.button("Start over", on_click=start_over)
+        st.divider()
+        a, b = st.columns(2)
+        a.button("Adjust My Preferences", on_click=adjust_preferences, use_container_width=True)
+        b.button("Start Over", on_click=start_over, use_container_width=True)
 
     # Onboarding screen
     else:
@@ -398,11 +431,9 @@ with tab1:
 
             a, b = st.columns(2, gap="medium")
             with a:
-                st.button("Match My Taste", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
-                st.caption("Rate movies you've watched")
+                st.button("**Match My Taste**\n\nRate movies you've watched", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
             with b:
-                st.button("Surprise Me", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
-                st.caption("Explore without ratings")
+                st.button("**Surprise Me**\n\nExplore without ratings", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
 
             st.write("")
             nav, _ = st.columns([1, 3])
@@ -423,8 +454,10 @@ with tab1:
             if "level_selector" not in st.session_state:
                 st.session_state.level_selector = st.session_state.level
             st.selectbox("Discovery style", list(DISCOVERY_BANDS), key="level_selector", on_change=update_level, label_visibility="collapsed")
-            st.caption(descriptions[st.session_state.level])
-            st.caption("Counts are MovieLens ratings, not worldwide views.")
+            lo, hi = DISCOVERY_BANDS[st.session_state.level]
+            total = model.ratings.userId.nunique()
+            share = f"{lo/total:.1%} or more" if hi == float("inf") else f"{lo/total:.1%}–{hi/total:.1%}"
+            st.caption(descriptions[st.session_state.level] + f" Rated by {share} of {total} historical viewers (not actual viewership).")
             st.divider()
             st.markdown("**Make it yours**")
             # Restore temporary widget keys every time this step is displayed.
@@ -487,7 +520,8 @@ with tab1:
                 # Compact rating progress
                 count_rated = len(st.session_state.ratings)
                 st.markdown("**Your ratings**")
-                st.progress(min(count_rated / 3, 1.0))
+                color = "#37866C" if count_rated >= 3 else "#8F3547"
+                st.markdown(f'<div role="progressbar" aria-valuenow="{min(count_rated,3)}" aria-valuemin="0" aria-valuemax="3" style="background:#E8E1DA;border-radius:8px;height:8px"><div style="background:{color};width:{min(count_rated/3,1)*100}%;height:8px;border-radius:8px"></div></div>', unsafe_allow_html=True)
                 if count_rated >= 3:
                     st.caption(f"✓ {count_rated} movies rated · Ready for personalized matches")
                 else:
@@ -501,11 +535,16 @@ with tab1:
                             left.write(f"{movie_titles.get(mid, mid)} — {value:g} ★")
                             right.button("Remove", key=f"remove_{mid}", on_click=remove_rating, args=(mid,))
 
-            # Compact preference summary
-            st.markdown("**Your movie night**")
-            viewing = "Any length" if st.session_state.runtime_choice == "No time limit" else st.session_state.runtime_choice
-            st.write(f"{st.session_state.level} · {viewing} · {st.session_state.count} {'movie' if st.session_state.count == 1 else 'movies'}")
-            st.caption("Personalized using your ratings" if st.session_state.mode == "personal" else "General picks based on historical audience ratings")
+            ready = st.session_state.mode == "beginner" or len(st.session_state.ratings) >= 3
+            if ready:
+                if st.session_state.mode == "personal": st.markdown('<div style="text-align:center;color:#37866C;font-size:24px">↓</div>', unsafe_allow_html=True)
+                with st.container(border=True):
+                    st.markdown("**Ready to discover?**")
+                    a, b, c = st.columns(3)
+                    a.caption("Discovery style"); a.write(st.session_state.level)
+                    b.caption("Viewing time"); b.write(st.session_state.runtime_choice)
+                    c.caption("Your matches"); c.write(f"{st.session_state.count} movies")
+                    st.caption("Personalized using your ratings" if st.session_state.mode == "personal" else "General picks based on historical audience ratings")
 
             st.write("")
             back, generate, _ = st.columns([1, 2, 2])
@@ -537,11 +576,12 @@ with tab1:
                         st.session_state.explanations = {}
                         st.session_state.show_results = True
                         st.session_state.feedback_id = uuid.uuid4().hex
+                        request_top()
                         st.rerun()
                     except Exception as e:
                         clear_results()
                         logging.exception("MovieMatch recommendation failure")
                         st.error("We couldn't generate your matches right now. Try a different discovery level or a longer viewing time, then try again. If the problem continues, refresh the app.")
 
-with tab2:
+else:
     render_monitoring()
