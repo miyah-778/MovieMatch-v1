@@ -34,7 +34,7 @@ div.stButton button[kind="primary"], div.stButton button[kind="primary"] * {colo
 div.stButton button[kind="primary"]:hover {background: #75283A !important;}
 div[data-testid="stTabs"] button[aria-selected="true"] {color: #8F3547 !important;}
 
-div.st-key-mode_personal button, div.st-key-mode_beginner button {min-height: 82px; border-radius: 15px !important; white-space: pre-line;}
+div.st-key-mode_personal button, div.st-key-mode_beginner button {min-height: 100px; border-radius: 15px !important; white-space: pre-line;}
 div.st-key-mode_personal button[kind="primary"], div.st-key-mode_beginner button[kind="primary"] {background: #8F3547 !important; border: 2px solid #8F3547 !important;}
 div.st-key-mode_personal button[kind="primary"] *, div.st-key-mode_beginner button[kind="primary"] * {color: #FFFFFF !important;}
 div.st-key-mode_personal button[kind="secondary"], div.st-key-mode_beginner button[kind="secondary"] {background: #FFFFFF !important; border: 1px solid #DED6CD !important;}
@@ -42,9 +42,13 @@ div.st-key-mode_personal button[kind="secondary"] *, div.st-key-mode_beginner bu
 
 div[data-testid="stTabs"] [data-baseweb="tab-highlight"] {background-color:#8F3547 !important;}
 div.st-key-mode_personal button p, div.st-key-mode_beginner button p {white-space:pre-line !important;}
-div.st-key-mode_personal button [data-testid="stMarkdownContainer"], div.st-key-mode_beginner button [data-testid="stMarkdownContainer"] {display:flex; flex-direction:column; gap:4px;}
+div.st-key-mode_personal button [data-testid="stMarkdownContainer"], div.st-key-mode_beginner button [data-testid="stMarkdownContainer"] {display:flex; flex-direction:column; gap:8px; align-items:center;}
 div.st-key-mode_personal button strong, div.st-key-mode_beginner button strong {font-size:1.25rem;}
-div.st-key-mode_personal button p, div.st-key-mode_beginner button p {font-size:.85rem; font-weight:400;}
+div.st-key-mode_personal button p, div.st-key-mode_beginner button p {font-size:.85rem; font-weight:400; margin:0 !important; text-align:center;}
+/* Form submit buttons use a different Streamlit wrapper. */
+[data-testid="stFormSubmitButton"] button[kind="primary"] {background:#8F3547 !important; border-color:#8F3547 !important; color:#FFFFFF !important;}
+[data-testid="stFormSubmitButton"] button[kind="primary"] * {color:#FFFFFF !important;}
+[data-testid="stFormSubmitButton"] button[kind="primary"]:hover {background:#75283A !important;}
 /* Continue buttons */
 div.st-key-continue_step1 button, div.st-key-continue_step2 button {background: #FFFFFF !important; border: 1px solid #DED6CD !important;}
 div.st-key-continue_step1 button *, div.st-key-continue_step2 button * {color: #292725 !important;}
@@ -78,7 +82,7 @@ except Exception as e:
 # Session state
 # Keep the user's choices and ratings as they move between screens.
 defaults = {
-    "step": 1, "mode": None, "ratings": {},
+    "step": 1, "mode": "personal", "ratings": {},
     "level": "Under the Radar", "runtime_choice": "No time limit",
     "count": 3, "results": None, "result_mode": "",
     "result_signature": None, "explanations": {}, "show_results": False, "feedback_id": None
@@ -229,7 +233,7 @@ def start_over():
     request_top()
     clear_results()
     st.session_state.step = 1
-    st.session_state.mode = None
+    st.session_state.mode = "personal"
     st.session_state.ratings = {}
     for key in list(st.session_state):
         if key.startswith("rate_") or key in ("count_widget", "runtime_widget", "level_selector", "search_movie", "search_rating", "movie_search_query"):
@@ -332,7 +336,7 @@ def render_feedback(n):
                     st.error("We couldn't save your feedback. Please try again; your recommendations are unchanged.")
 
 def render_monitoring():
-    st.caption("For technical staff: Monitor viewer feedback, investigate potential drift, and assess opportunities to improve the model.", help="The aggregate dashboard is public, and local feedback may be lost on redeployment. Export a CSV backup regularly.")
+    st.caption("For technical staff: Monitor viewer feedback, investigate potential drift, and assess opportunities to improve the model. The dashboard and CSV export are public; local feedback may be lost on redeployment, so export a backup regularly.")
     with st.container(border=True):
         st.markdown("**Average satisfaction benchmark**")
         threshold = st.slider("Target (set by technical staff)", 1.0, 5.0, 4.0, 0.1, key="monitor_threshold", help="30 responses is an operational minimum, not a statistical guarantee. Satisfaction alone cannot establish drift.")
@@ -363,16 +367,15 @@ def render_monitoring():
             st.error("Model review recommended. Investigate feedback, data quality and potential changes in viewer preferences before updating the model.")
         st.download_button("Export feedback CSV", df.to_csv(index=False).encode("utf-8"), "moviematch_feedback.csv", "text/csv")
     df["Watched share"] = pd.cut(df.watched / df.returned, [-0.01, 0, .5, .999999, 1], labels=["0%", "1–50%", "51–99%", "100%"])
-    left, right = st.columns(2, gap="large")
-    with left:
-        st.markdown("**1. Satisfaction distribution** · Responses by stars and previously watched share.")
-        dist = pd.crosstab(df.stars, df["Watched share"]).reindex(index=range(1, 6), columns=["0%", "1–50%", "51–99%", "100%"], fill_value=0)
-        st.bar_chart(dist)
-    with right:
-        st.markdown("**2. By discovery style** · Average satisfaction and response count.")
-        summary = df.groupby("style").stars.agg(["mean", "count"]).rename(columns={"mean": "Average stars", "count": "Responses"})
-        st.bar_chart(summary[["Average stars"]], horizontal=True)
-        st.dataframe(summary.round(2), use_container_width=True)
+    st.markdown("**1. Satisfaction distribution** · Responses by stars and previously watched share.")
+    dist = pd.crosstab(df.stars, df["Watched share"]).reindex(index=range(1, 6), columns=["0%", "1–50%", "51–99%", "100%"], fill_value=0)
+    st.bar_chart(dist)
+    st.write("")
+    st.markdown("**2. By discovery style** · Average satisfaction and response count.")
+    summary = df.groupby("style").stars.agg(["mean", "count"]).rename(columns={"mean": "Average stars", "count": "Responses"})
+    st.bar_chart(summary[["Average stars"]], horizontal=True)
+    st.caption("Responses by style: " + " · ".join(f"{style}: {int(row['Responses'])}" for style, row in summary.iterrows()))
+    st.write("")
     st.markdown("**3. Satisfaction over time** · Daily average against the selected benchmark.")
     df["day"] = pd.to_datetime(df.timestamp, errors="coerce", utc=True).dt.date
     trend = df.groupby("day").stars.mean().rename("Average stars").to_frame()
@@ -419,9 +422,9 @@ with viewer_tab:
 
             a, b = st.columns(2, gap="medium")
             with a:
-                st.button("**Match My Taste**  \nRate movies you've watched", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
+                st.button("**Match My Taste**\n\nRate movies you've watched", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
             with b:
-                st.button("**Surprise Me**  \nExplore without ratings", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
+                st.button("**Surprise Me**\n\nExplore without ratings", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
 
             st.write("")
             nav, _ = st.columns([1, 3])
