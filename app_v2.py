@@ -63,6 +63,11 @@ div.st-key-continue_step1 button:disabled {background: #F0EAE2 !important; opaci
 .mm-bars {display: flex; gap: 5px;}
 .mm-bar {height: 5px; flex: 1; border-radius: 8px; background: #E8E1DA;}
 .mm-bar.active {background: #8F3547;}
+/* Form buttons use a different wrapper from ordinary buttons. */
+.stApp [data-testid="stFormSubmitButton"] button,
+.stApp [data-testid="stFormSubmitButton"] button * {color:#FFFFFF !important; -webkit-text-fill-color:#FFFFFF !important;}
+.stApp [data-testid="stFormSubmitButton"] button {background:#8F3547 !important; border-color:#8F3547 !important;}
+.stApp [data-testid="stFormSubmitButton"] button:hover {background:#75283A !important;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -214,15 +219,22 @@ MIN_FEEDBACK = 30
 def connect_feedback():
     con = sqlite3.connect(DB, timeout=5)
     con.execute("CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, timestamp TEXT, style TEXT, method TEXT, movie_ids TEXT, requested INTEGER, returned INTEGER, watched INTEGER, stars INTEGER, version TEXT)")
+    # Add new fields without deleting feedback from earlier versions.
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in con.execute("PRAGMA table_info(feedback)")}
+        for name, dtype in [("mode", "TEXT"), ("specific_stars", "INTEGER")]:
+            if name not in columns:
+                con.execute(f"ALTER TABLE feedback ADD COLUMN {name} {dtype}")
     return con
 
-def save_feedback(fid, watched, stars):
+def save_feedback(fid, watched, stars, specific):
     rows = st.session_state.results
     n = len(rows)
-    if not fid or not 1 <= n <= 5 or not isinstance(watched, int) or not 0 <= watched <= n or stars not in range(1, 6):
+    if not fid or not 1 <= n <= 5 or not isinstance(watched, int) or not 0 <= watched <= n or stars not in range(1, 6) or specific not in range(1, 6) or st.session_state.mode not in ("personal", "beginner"):
         raise ValueError("Invalid feedback")
     with closing(connect_feedback()) as con, con:
-        cur = con.execute("INSERT OR IGNORE INTO feedback VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (fid, datetime.now(timezone.utc).isoformat(), st.session_state.level, st.session_state.result_mode, json.dumps([int(m["movieId"]) for m in rows]), st.session_state.count, n, watched, stars, MODEL_VERSION))
+        cur = con.execute("INSERT OR IGNORE INTO feedback (id, timestamp, style, method, movie_ids, requested, returned, watched, stars, version, mode, specific_stars) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (fid, datetime.now(timezone.utc).isoformat(), st.session_state.level, st.session_state.result_mode, json.dumps([int(m["movieId"]) for m in rows]), st.session_state.count, n, watched, stars, MODEL_VERSION, st.session_state.mode, specific))
         return cur.rowcount == 1
 
 def feedback_exists(fid):
@@ -323,13 +335,17 @@ def render_feedback(n):
         watched = st.selectbox(f"How many of these {n} movies had you already watched?", [None] + list(range(n + 1)), format_func=lambda x: "Choose a number" if x is None else str(x))
         stars = st.radio("Overall, how satisfied are you with these recommendations?", [1, 2, 3, 4, 5], index=None, horizontal=True, format_func=lambda x: f"{x} ★")
         st.caption("1 = very dissatisfied · 5 = very satisfied")
+        # Keep overall satisfaction comparable, but ask about the goal of each mode too.
+        question = "How well do these movies match your personal taste?" if st.session_state.mode == "personal" else "How interesting are these movies to you as new discoveries?"
+        specific = st.radio(question, [1, 2, 3, 4, 5], index=None, horizontal=True, format_func=lambda x: f"{x} ★")
+        st.caption("1 = Not at all · 5 = Extremely")
         _, submit = st.columns([2, 1])
         if submit.form_submit_button("Submit Feedback", type="primary", use_container_width=True):
-            if watched is None or stars is None:
-                st.warning("Choose both a watched count and an overall rating before submitting.")
+            if watched is None or stars is None or specific is None:
+                st.warning("Choose a watched count and answer both rating questions before submitting.")
             else:
                 try:
-                    save_feedback(fid, watched, stars)
+                    save_feedback(fid, watched, stars, specific)
                     st.rerun()
                 except Exception:
                     logging.exception("Feedback save failed")
@@ -337,6 +353,7 @@ def render_feedback(n):
 
 def render_monitoring():
     st.caption("For technical staff: Monitor viewer feedback, investigate potential drift, and assess opportunities to improve the model. The dashboard and CSV export are public; local feedback may be lost on redeployment, so export a backup regularly.")
+    selected = st.radio("Recommendation mode", ["All feedback", "Match My Taste", "Surprise Me"], horizontal=True, key="monitor_mode")
     with st.container(border=True):
         st.markdown("**Average satisfaction benchmark**")
         threshold = st.slider("Target (set by technical staff)", 1.0, 5.0, 4.0, 0.1, key="monitor_threshold", help="30 responses is an operational minimum, not a statistical guarantee. Satisfaction alone cannot establish drift.")
@@ -354,6 +371,16 @@ def render_monitoring():
         if df.empty:
             st.warning("No valid feedback records are available. Check the feedback store.")
             return
+        # Older records do not always identify the onboarding mode. Keep them in the overall view.
+        unknown = ~df["mode"].isin(["personal", "beginner"])
+        if unknown.any():
+            st.caption(f"{int(unknown.sum())} earlier responses have no recorded mode and appear only in All feedback.")
+        if selected != "All feedback":
+            df = df[df["mode"] == ("personal" if selected == "Match My Taste" else "beginner")].copy()
+        if df.empty:
+            st.info(f"No feedback available for {selected}. Collect responses before assessing performance.")
+            return
+        # All metrics, charts and exports use the same filtered responses.
         avg = df.stars.mean()
         watched_share = df.watched.sum() / df.returned.sum()
         cols = st.columns(4)
@@ -365,18 +392,23 @@ def render_monitoring():
             st.info(f"Below benchmark, but insufficient feedback ({len(df)}/{MIN_FEEDBACK}). Continue collecting responses.")
         else:
             st.error("Model review recommended. Investigate feedback, data quality and potential changes in viewer preferences before updating the model.")
-        st.download_button("Export feedback CSV", df.to_csv(index=False).encode("utf-8"), "moviematch_feedback.csv", "text/csv")
+        for mode, label in [("personal", "Taste match"), ("beginner", "Discovery interest")]:
+            scores = pd.to_numeric(df.loc[df["mode"] == mode, "specific_stars"], errors="coerce")
+            scores = scores[scores.between(1, 5)]
+            if len(scores):
+                st.caption(f"{label}: {scores.mean():.2f}/5 ({len(scores)} responses)")
+        st.download_button("Export feedback CSV", df.to_csv(index=False).encode("utf-8"), f"moviematch_feedback_{selected.lower().replace(' ', '_')}.csv", "text/csv")
     df["Watched share"] = pd.cut(df.watched / df.returned, [-0.01, 0, .5, .999999, 1], labels=["0%", "1–50%", "51–99%", "100%"])
-    st.markdown("**1. Satisfaction distribution** · Responses by stars and previously watched share.")
+    st.markdown(f"**1. Satisfaction distribution: {selected}** · Responses by stars and previously watched share.")
     dist = pd.crosstab(df.stars, df["Watched share"]).reindex(index=range(1, 6), columns=["0%", "1–50%", "51–99%", "100%"], fill_value=0)
     st.bar_chart(dist)
     st.write("")
-    st.markdown("**2. By discovery style** · Average satisfaction and response count.")
+    st.markdown(f"**2. Satisfaction by discovery style: {selected}** · Average satisfaction and response count.")
     summary = df.groupby("style").stars.agg(["mean", "count"]).rename(columns={"mean": "Average stars", "count": "Responses"})
     st.bar_chart(summary[["Average stars"]], horizontal=True)
     st.caption("Responses by style: " + " · ".join(f"{style}: {int(row['Responses'])}" for style, row in summary.iterrows()))
     st.write("")
-    st.markdown("**3. Satisfaction over time** · Daily average against the selected benchmark.")
+    st.markdown(f"**3. Satisfaction over time: {selected}** · Daily average against the selected benchmark.")
     df["day"] = pd.to_datetime(df.timestamp, errors="coerce", utc=True).dt.date
     trend = df.groupby("day").stars.mean().rename("Average stars").to_frame()
     if len(trend) >= 2:
@@ -384,6 +416,10 @@ def render_monitoring():
         st.line_chart(trend)
     else:
         st.caption("Collect feedback on more than one day to see a trend.")
+    st.markdown(f"**4. Satisfaction by previously watched share: {selected}**")
+    watched_summary = df.groupby("Watched share", observed=True).stars.agg(["mean", "count"])
+    st.bar_chart(watched_summary[["mean"]].rename(columns={"mean": "Average stars"}), horizontal=True)
+    st.caption("Responses by watched share: " + " · ".join(f"{group}: {int(row['count'])}" for group, row in watched_summary.iterrows()))
     st.caption("Feedback is voluntary and list-level; it is not a movie rating or evidence of viewing caused by MovieMatch.")
 
 # Header
