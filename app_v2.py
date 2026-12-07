@@ -334,12 +334,10 @@ def render_feedback(n):
     with st.container(border=True, key="feedback_panel"):
         # Live widgets let us enable submission only after all three answers are chosen.
         watched = st.selectbox(f"How many of these {n} movies had you already watched?", [None] + list(range(n + 1)), format_func=lambda x: "Choose a number" if x is None else str(x), key=f"watched_{fid}")
-        stars = st.radio("Overall, how satisfied are you with these recommendations?", [1, 2, 3, 4, 5], index=None, horizontal=True, format_func=lambda x: f"{x} ★", key=f"overall_{fid}")
-        st.caption("1 = very dissatisfied · 5 = very satisfied")
+        stars = st.radio("Overall, how satisfied are you with these recommendations? (1 = Very dissatisfied, 5 = Very satisfied)", [1, 2, 3, 4, 5], index=None, horizontal=True, format_func=lambda x: f"{x} ★", key=f"overall_{fid}")
         # Keep overall satisfaction comparable, but ask about the goal of each mode too.
-        question = "How well do these movies match your personal taste?" if st.session_state.mode == "personal" else "How interesting are these movies to you as new discoveries?"
+        question = "How well do these movies match your personal taste? (1 = Not at all, 5 = Extremely)" if st.session_state.mode == "personal" else "How interesting are these movies to you as new discoveries? (1 = Not at all, 5 = Extremely)"
         specific = st.radio(question, [1, 2, 3, 4, 5], index=None, horizontal=True, format_func=lambda x: f"{x} ★", key=f"specific_{fid}")
-        st.caption("1 = Not at all · 5 = Extremely")
         status, submit = st.columns([2, 1])
         answered = sum(x is not None for x in (watched, stars, specific))
         status.caption(f"{answered} of 3 questions answered")
