@@ -401,30 +401,32 @@ def render_monitoring():
             if len(scores):
                 st.caption(f"{label}: {scores.mean():.2f}/5 ({len(scores)} responses)")
         st.download_button("Export feedback CSV", df.to_csv(index=False).encode("utf-8"), f"moviematch_feedback_{selected.lower().replace(' ', '_')}.csv", "text/csv")
-    df["Watched share"] = pd.cut(df.watched / df.returned, [-0.01, 0, .5, .999999, 1], labels=["0%", "1–50%", "51–99%", "100%"])
-    st.markdown(f"**1. Satisfaction distribution: {selected}** · Responses by stars and previously watched share.")
-    dist = pd.crosstab(df.stars, df["Watched share"]).reindex(index=range(1, 6), columns=["0%", "1–50%", "51–99%", "100%"], fill_value=0)
-    st.bar_chart(dist, height=260)
-    st.divider()
-    st.markdown(f"**2. Satisfaction by discovery style: {selected}** · Average satisfaction and response count.")
-    summary = df.groupby("style").stars.agg(["mean", "count"]).rename(columns={"mean": "Average stars", "count": "Responses"})
-    st.bar_chart(summary[["Average stars"]], horizontal=True, height=260)
-    st.caption("Responses by style: " + " · ".join(f"{style}: {int(row['Responses'])}" for style, row in summary.iterrows()))
-    st.divider()
-    st.markdown(f"**3. Satisfaction over time: {selected}** · Daily average against the selected benchmark.")
-    df["day"] = pd.to_datetime(df.timestamp, errors="coerce", utc=True).dt.date
-    trend = df.groupby("day").stars.mean().rename("Average stars").to_frame()
-    if len(trend) >= 2:
-        trend["Benchmark"] = threshold
-        st.line_chart(trend, height=260)
-    else:
-        st.caption("Collect feedback on more than one day to see a trend.")
-    st.divider()
-    st.markdown(f"**4. Satisfaction by previously watched share: {selected}**")
-    watched_summary = df.groupby("Watched share", observed=True).stars.agg(["mean", "count"])
-    st.bar_chart(watched_summary[["mean"]].rename(columns={"mean": "Average stars"}), horizontal=True, height=260)
-    st.caption("Responses by watched share: " + " · ".join(f"{group}: {int(row['count'])}" for group, row in watched_summary.iterrows()))
-    st.caption("Feedback is voluntary and list-level; it is not a movie rating or evidence of viewing caused by MovieMatch.")
+    # Keep detailed analytics folded until staff need them.
+    with st.expander("Data Analytics", expanded=False):
+        df["Watched share"] = pd.cut(df.watched / df.returned, [-0.01, 0, .5, .999999, 1], labels=["0%", "1–50%", "51–99%", "100%"])
+        st.markdown(f"**1. Satisfaction distribution: {selected}** · Responses by stars and previously watched share.")
+        dist = pd.crosstab(df.stars, df["Watched share"]).reindex(index=range(1, 6), columns=["0%", "1–50%", "51–99%", "100%"], fill_value=0)
+        st.bar_chart(dist, height=260)
+        st.divider()
+        st.markdown(f"**2. Satisfaction by discovery style: {selected}** · Average satisfaction and response count.")
+        summary = df.groupby("style").stars.agg(["mean", "count"]).rename(columns={"mean": "Average stars", "count": "Responses"})
+        st.bar_chart(summary[["Average stars"]], horizontal=True, height=260)
+        st.caption("Responses by style: " + " · ".join(f"{style}: {int(row['Responses'])}" for style, row in summary.iterrows()))
+        st.divider()
+        st.markdown(f"**3. Satisfaction over time: {selected}** · Daily average against the selected benchmark.")
+        df["day"] = pd.to_datetime(df.timestamp, errors="coerce", utc=True).dt.date
+        trend = df.groupby("day").stars.mean().rename("Average stars").to_frame()
+        if len(trend) >= 2:
+            trend["Benchmark"] = threshold
+            st.line_chart(trend, height=260)
+        else:
+            st.caption("Collect feedback on more than one day to see a trend.")
+        st.divider()
+        st.markdown(f"**4. Satisfaction by previously watched share: {selected}**")
+        watched_summary = df.groupby("Watched share", observed=True).stars.agg(["mean", "count"])
+        st.bar_chart(watched_summary[["mean"]].rename(columns={"mean": "Average stars"}), horizontal=True, height=260)
+        st.caption("Responses by watched share: " + " · ".join(f"{group}: {int(row['count'])}" for group, row in watched_summary.iterrows()))
+        st.caption("Feedback is voluntary and list-level; it is not a movie rating or evidence of viewing caused by MovieMatch.")
 
 # Header
 st.title("🎬 MovieMatch")
