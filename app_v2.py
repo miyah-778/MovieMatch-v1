@@ -34,14 +34,15 @@ div.stButton button[kind="primary"], div.stButton button[kind="primary"] * {colo
 div.stButton button[kind="primary"]:hover {background: #75283A !important;}
 div[data-testid="stTabs"] button[aria-selected="true"] {color: #8F3547 !important;}
 
-div.st-key-mode_personal button, div.st-key-mode_beginner button {min-height: 82px; border-radius: 15px !important; white-space: normal;}
+div.st-key-mode_personal button, div.st-key-mode_beginner button {min-height: 82px; border-radius: 15px !important; white-space: pre-line;}
 div.st-key-mode_personal button[kind="primary"], div.st-key-mode_beginner button[kind="primary"] {background: #8F3547 !important; border: 2px solid #8F3547 !important;}
 div.st-key-mode_personal button[kind="primary"] *, div.st-key-mode_beginner button[kind="primary"] * {color: #FFFFFF !important;}
 div.st-key-mode_personal button[kind="secondary"], div.st-key-mode_beginner button[kind="secondary"] {background: #FFFFFF !important; border: 1px solid #DED6CD !important;}
 div.st-key-mode_personal button[kind="secondary"] *, div.st-key-mode_beginner button[kind="secondary"] * {color: #292725 !important;}
 
-div.st-key-nav_viewer button, div.st-key-nav_staff button {min-height:54px; border-radius:12px 12px 4px 4px !important;}
-div.st-key-nav_viewer button[kind="primary"], div.st-key-nav_staff button[kind="primary"] {box-shadow:0 4px 0 #672638;}
+div[data-testid="stTabs"] [data-baseweb="tab-highlight"] {background-color:#8F3547 !important;}
+div.st-key-mode_personal button p, div.st-key-mode_beginner button p {white-space:pre-line !important;}
+div.st-key-mode_personal button [data-testid="stMarkdownContainer"], div.st-key-mode_beginner button [data-testid="stMarkdownContainer"] {display:flex; flex-direction:column; gap:4px;}
 div.st-key-mode_personal button strong, div.st-key-mode_beginner button strong {font-size:1.25rem;}
 div.st-key-mode_personal button p, div.st-key-mode_beginner button p {font-size:.85rem; font-weight:400;}
 /* Continue buttons */
@@ -331,52 +332,48 @@ def render_feedback(n):
                     st.error("We couldn't save your feedback. Please try again; your recommendations are unchanged.")
 
 def render_monitoring():
-    st.markdown("**For technical staff**")
-    st.caption("Monitor viewer feedback, investigate potential drift, and assess opportunities to improve the model.")
-    st.caption("Aggregate dashboard is public. Local feedback storage may reset on redeployment; export a backup regularly.")
-    threshold = st.slider("Average satisfaction benchmark (set by technical staff)", 1.0, 5.0, 4.0, 0.1, key="monitor_threshold", help="30 responses is an operational minimum, not a statistical guarantee. Satisfaction alone cannot establish drift.")
-    try:
-        with closing(connect_feedback()) as con, con:
-            df = pd.read_sql_query("SELECT * FROM feedback", con)
-    except Exception:
-        logging.exception("Monitoring read failed")
-        st.error("Feedback data is unavailable. Contact the maintainer and retry; no performance assessment can be made.")
-        return
-    if df.empty:
-        st.info("No feedback yet. Submit feedback after a recommendation to populate this dashboard.")
-        return
-    df = df[(df.stars.between(1, 5)) & (df.returned.between(1, 5)) & (df.watched >= 0) & (df.watched <= df.returned)].copy()
-    if df.empty:
-        st.warning("No valid feedback records are available. Check the feedback store.")
-        return
-    avg = df.stars.mean()
-    watched_share = df.watched.sum() / df.returned.sum()
-    cols = st.columns(4)
-    for col, label, value in zip(cols, ["Average satisfaction", "Responses", "Already watched", "Not previously watched"], [f"{avg:.2f} / 5", len(df), f"{watched_share:.0%}", f"{1-watched_share:.0%}"]):
-        col.metric(label, value)
-    if avg >= threshold:
-        st.success("Satisfaction meets the benchmark." + (" Limited feedback so far; continue collecting responses." if len(df) < MIN_FEEDBACK else " Continue monitoring."))
-    elif len(df) < MIN_FEEDBACK:
-        st.info(f"Below benchmark, but insufficient feedback ({len(df)}/{MIN_FEEDBACK}). Continue collecting responses.")
-    else:
-        st.error("Model review recommended. Investigate feedback, data quality and potential changes in viewer preferences before updating the model.")
-    st.download_button("Export feedback CSV", df.to_csv(index=False).encode("utf-8"), "moviematch_feedback.csv", "text/csv")
-    st.divider()
+    st.caption("For technical staff: Monitor viewer feedback, investigate potential drift, and assess opportunities to improve the model.", help="The aggregate dashboard is public, and local feedback may be lost on redeployment. Export a CSV backup regularly.")
+    with st.container(border=True):
+        st.markdown("**Average satisfaction benchmark**")
+        threshold = st.slider("Target (set by technical staff)", 1.0, 5.0, 4.0, 0.1, key="monitor_threshold", help="30 responses is an operational minimum, not a statistical guarantee. Satisfaction alone cannot establish drift.")
+        try:
+            with closing(connect_feedback()) as con, con:
+                df = pd.read_sql_query("SELECT * FROM feedback", con)
+        except Exception:
+            logging.exception("Monitoring read failed")
+            st.error("Feedback data is unavailable. Contact the maintainer and retry; no performance assessment can be made.")
+            return
+        if df.empty:
+            st.info("No feedback yet. Submit feedback after a recommendation to populate this dashboard.")
+            return
+        df = df[(df.stars.between(1, 5)) & (df.returned.between(1, 5)) & (df.watched >= 0) & (df.watched <= df.returned)].copy()
+        if df.empty:
+            st.warning("No valid feedback records are available. Check the feedback store.")
+            return
+        avg = df.stars.mean()
+        watched_share = df.watched.sum() / df.returned.sum()
+        cols = st.columns(4)
+        for col, label, value in zip(cols, ["Average satisfaction", "Responses", "Already watched", "Not previously watched"], [f"{avg:.2f} / 5", len(df), f"{watched_share:.0%}", f"{1-watched_share:.0%}"]):
+            col.metric(label, value)
+        if avg >= threshold:
+            st.success("Satisfaction meets the benchmark." + (" Limited feedback so far; continue collecting responses." if len(df) < MIN_FEEDBACK else " Continue monitoring."))
+        elif len(df) < MIN_FEEDBACK:
+            st.info(f"Below benchmark, but insufficient feedback ({len(df)}/{MIN_FEEDBACK}). Continue collecting responses.")
+        else:
+            st.error("Model review recommended. Investigate feedback, data quality and potential changes in viewer preferences before updating the model.")
+        st.download_button("Export feedback CSV", df.to_csv(index=False).encode("utf-8"), "moviematch_feedback.csv", "text/csv")
     df["Watched share"] = pd.cut(df.watched / df.returned, [-0.01, 0, .5, .999999, 1], labels=["0%", "1–50%", "51–99%", "100%"])
     left, right = st.columns(2, gap="large")
     with left:
-        st.markdown("**Satisfaction distribution**")
-        st.caption("Responses by stars and previously watched share.")
+        st.markdown("**1. Satisfaction distribution** · Responses by stars and previously watched share.")
         dist = pd.crosstab(df.stars, df["Watched share"]).reindex(index=range(1, 6), columns=["0%", "1–50%", "51–99%", "100%"], fill_value=0)
         st.bar_chart(dist)
     with right:
-        st.markdown("**By discovery style**")
-        st.caption("Average satisfaction and response count.")
+        st.markdown("**2. By discovery style** · Average satisfaction and response count.")
         summary = df.groupby("style").stars.agg(["mean", "count"]).rename(columns={"mean": "Average stars", "count": "Responses"})
         st.bar_chart(summary[["Average stars"]], horizontal=True)
         st.dataframe(summary.round(2), use_container_width=True)
-    st.divider()
-    st.markdown("**Satisfaction over time** · Daily average against the selected benchmark.")
+    st.markdown("**3. Satisfaction over time** · Daily average against the selected benchmark.")
     df["day"] = pd.to_datetime(df.timestamp, errors="coerce", utc=True).dt.date
     trend = df.groupby("day").stars.mean().rename("Average stars").to_frame()
     if len(trend) >= 2:
@@ -398,19 +395,10 @@ with st.expander("About MovieMatch"):
 if st.session_state.pop("scroll_top", False):
     components.html("""<script>try {const d=window.parent.document; const e=d.querySelector('[data-testid=stMain]'); if(e)e.scrollTo(0,0); window.parent.scrollTo(0,0);} catch(e) {}</script>""", height=0)
 
-# Only render the selected page; preferences survive hidden widgets.
-if "page" not in st.session_state: st.session_state.page = "viewer"
-def navigate(page):
-    st.session_state.page = page
-    request_top()
-a, b = st.columns(2)
-for col, page, label in [(a,"viewer",":material/movie: Discover Movies"),(b,"staff",":material/monitoring: Model Monitoring")]:
-    col.button(label, key="nav_"+page, type="primary" if st.session_state.page == page else "secondary", on_click=navigate, args=(page,), use_container_width=True)
-
-
-if st.session_state.page == "viewer":
-
-    st.caption("For viewers · Find movies that fit your taste and how far you want to explore.")
+# Native tabs distinguish navigation from the choice cards.
+viewer_tab, staff_tab = st.tabs(["Discover Movies", "Model Monitoring"])
+with viewer_tab:
+    st.caption("For viewers: Find movies that fit your taste and how far you want to explore.")
     # Keep the full results and feedback in the same viewer journey.
     if st.session_state.show_results and st.session_state.results is not None and st.session_state.result_signature == current_signature():
         render_results()
@@ -431,9 +419,9 @@ if st.session_state.page == "viewer":
 
             a, b = st.columns(2, gap="medium")
             with a:
-                st.button("**Match My Taste**\n\nRate movies you've watched", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
+                st.button("**Match My Taste**  \nRate movies you've watched", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
             with b:
-                st.button("**Surprise Me**\n\nExplore without ratings", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
+                st.button("**Surprise Me**  \nExplore without ratings", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
 
             st.write("")
             nav, _ = st.columns([1, 3])
@@ -541,9 +529,9 @@ if st.session_state.page == "viewer":
                 with st.container(border=True):
                     st.markdown("**Ready to discover?**")
                     a, b, c = st.columns(3)
-                    a.caption("Discovery style"); a.write(st.session_state.level)
-                    b.caption("Viewing time"); b.write(st.session_state.runtime_choice)
-                    c.caption("Your matches"); c.write(f"{st.session_state.count} movies")
+                    a.markdown(f"Discovery style: **{st.session_state.level}**")
+                    b.markdown(f"Viewing time: **{st.session_state.runtime_choice}**")
+                    c.markdown(f"Your matches: **{st.session_state.count} movies**")
                     st.caption("Personalized using your ratings" if st.session_state.mode == "personal" else "General picks based on historical audience ratings")
 
             st.write("")
@@ -583,5 +571,5 @@ if st.session_state.page == "viewer":
                         logging.exception("MovieMatch recommendation failure")
                         st.error("We couldn't generate your matches right now. Try a different discovery level or a longer viewing time, then try again. If the problem continues, refresh the app.")
 
-else:
+with staff_tab:
     render_monitoring()
