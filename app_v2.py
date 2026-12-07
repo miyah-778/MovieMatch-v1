@@ -1,0 +1,547 @@
+
+from pathlib import Path
+import re
+import logging
+import sqlite3
+import uuid
+import json
+from datetime import datetime, timezone
+import pandas as pd
+import streamlit as st
+from recommender import MovieMatch, DISCOVERY_BANDS, display_title
+from groq_helper import explain
+
+# Page setup
+st.set_page_config(page_title="MovieMatch", page_icon="🎬", layout="wide", initial_sidebar_state="collapsed")
+  
+# Styling
+st.markdown("""
+<style>
+.stApp {background: #FAF8F4; color: #292725;}
+.block-container {max-width: 1120px; padding-top: 2rem; padding-bottom: 4rem;}
+h1, h2, h3 {color: #292725; letter-spacing: -0.025em;}
+p, label {color: #49443F;}
+
+div.stButton button {border-radius: 12px !important; min-height: 45px; font-weight: 600;}
+div.stButton button[kind="secondary"] {background: #FFFFFF !important; border: 1px solid #DED6CD !important;}
+div.stButton button[kind="secondary"], div.stButton button[kind="secondary"] * {color: #292725 !important;}
+div.stButton button[kind="secondary"]:hover {background: #FFFFFF !important; border-color: #8F3547 !important;}
+div.stButton button[kind="secondary"]:hover * {color: #8F3547 !important;}
+div.stButton button[kind="primary"] {background: #8F3547 !important; border: 1px solid #8F3547 !important;}
+div.stButton button[kind="primary"], div.stButton button[kind="primary"] * {color: #FFFFFF !important;}
+div.stButton button[kind="primary"]:hover {background: #75283A !important;}
+div[data-testid="stTabs"] button[aria-selected="true"] {color: #8F3547 !important;}
+
+div.st-key-mode_personal button, div.st-key-mode_beginner button {min-height: 82px; border-radius: 15px !important; white-space: normal;}
+div.st-key-mode_personal button[kind="primary"], div.st-key-mode_beginner button[kind="primary"] {background: #8F3547 !important; border: 2px solid #8F3547 !important;}
+div.st-key-mode_personal button[kind="primary"] *, div.st-key-mode_beginner button[kind="primary"] * {color: #FFFFFF !important;}
+div.st-key-mode_personal button[kind="secondary"], div.st-key-mode_beginner button[kind="secondary"] {background: #FFFFFF !important; border: 1px solid #DED6CD !important;}
+div.st-key-mode_personal button[kind="secondary"] *, div.st-key-mode_beginner button[kind="secondary"] * {color: #292725 !important;}
+
+/* Continue buttons */
+div.st-key-continue_step1 button, div.st-key-continue_step2 button {background: #FFFFFF !important; border: 1px solid #DED6CD !important;}
+div.st-key-continue_step1 button *, div.st-key-continue_step2 button * {color: #292725 !important;}
+div.st-key-continue_step1 button:hover, div.st-key-continue_step2 button:hover {background: #FFFFFF !important; border: 2px solid #8F3547 !important;}
+div.st-key-continue_step1 button:hover *, div.st-key-continue_step2 button:hover * {color: #8F3547 !important;}
+div.st-key-continue_step1 button:disabled {background: #F0EAE2 !important; opacity: 0.7;}
+
+/* Progress tracker */
+.mm-progress {max-width: 340px; margin: 8px 0 26px;}
+.mm-progress-header {display: flex; justify-content: space-between; margin-bottom: 9px; font-size: 13px; color: #746D66;}
+.mm-progress-header strong {color: #8F3547;}
+.mm-bars {display: flex; gap: 5px;}
+.mm-bar {height: 5px; flex: 1; border-radius: 8px; background: #E8E1DA;}
+.mm-bar.active {background: #8F3547;}
+</style>
+""", unsafe_allow_html=True)
+
+# Load recommendation engine
+# Reuse the loaded engine across Streamlit reruns instead of rebuilding it each time.
+@st.cache_resource
+def load_model():
+    return MovieMatch(Path(__file__).resolve().parent / "data")
+
+try:
+    model = load_model()
+except Exception as e:
+    logging.exception("Catalog load failed")
+    st.error("MovieMatch could not load its catalog. Refresh the page or contact the app maintainer.")
+    st.stop()
+
+# Session state
+# Keep the user's choices and ratings as they move between screens.
+defaults = {
+    "step": 1, "mode": None, "ratings": {},
+    "level": "Under the Radar", "runtime_choice": "No time limit",
+    "count": 3, "results": None, "result_mode": "",
+    "result_signature": None, "explanations": {}, "show_results": False, "feedback_id": None
+}
+
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+# Helper functions
+# Old matches no longer apply once the user changes a preference or rating.
+def clear_results():
+    st.session_state.results = None
+    st.session_state.result_mode = ""
+    st.session_state.result_signature = None
+    st.session_state.explanations = {}
+    st.session_state.show_results = False
+    st.session_state.feedback_id = None
+
+def select_mode(value):
+    if st.session_state.mode != value:
+        st.session_state.mode = value
+        clear_results()
+
+def next_step():
+    st.session_state.step = min(3, st.session_state.step + 1)
+
+def previous_step():
+    st.session_state.step = max(1, st.session_state.step - 1)
+    if st.session_state.step == 2:
+        st.session_state.pop("count_widget", None)
+        st.session_state.pop("runtime_widget", None)
+
+def update_level():
+    st.session_state.level = st.session_state.level_selector
+    clear_results()
+
+def update_rating(mid):
+    value = st.session_state[f"rate_{mid}"]
+    if value == "Not watched":
+        st.session_state.ratings.pop(mid, None)
+    else:
+        st.session_state.ratings[mid] = float(value.split()[0])
+    clear_results()
+
+def remove_rating(mid):
+    st.session_state.ratings.pop(mid, None)
+    st.session_state.pop(f"rate_{mid}", None)
+    clear_results()
+
+def add_search_rating(mid, rating):
+    st.session_state.ratings[int(mid)] = float(rating)
+    st.session_state[f"rate_{mid}"] = f"{rating:g} ★"
+    clear_results()
+
+def adjust_preferences():
+    st.session_state.show_results = False
+    st.session_state.step = 2
+    st.session_state.level_selector = st.session_state.level
+    st.session_state.pop("count_widget", None)
+    st.session_state.pop("runtime_widget", None)
+
+# Save widget choices separately so they survive when the widgets disappear.
+def sync_count():
+    st.session_state.count = int(st.session_state.count_widget)
+    clear_results()
+
+def sync_runtime():
+    st.session_state.runtime_choice = st.session_state.runtime_widget
+    clear_results()
+
+# Compare the current choices with those used to generate the saved results.
+def current_signature():
+    ratings = st.session_state.ratings if st.session_state.mode == "personal" else {}
+    return (st.session_state.mode, st.session_state.level, st.session_state.runtime_choice, st.session_state.count, tuple(sorted(ratings.items())))
+
+def format_runtime(value):
+    try:
+        if pd.notna(value) and float(value) > 0:
+            return f"{int(float(value))} min"
+    except (TypeError, ValueError):
+        pass
+    return "Runtime unavailable"
+
+def recommendation_label(source):
+    labels = {
+        "Popularity baseline": "General recommendation · Not personalized",
+        "Genre-based": "Personalized using genre preferences",
+        "Collaborative filtering": "Personalized using similar viewers",
+        "Hybrid (CF + genre)": "Personalized using similar viewers and genres"
+    }
+    return labels.get(source, source or "Recommendation")
+
+# Movie catalog
+def readable_title(value):
+    if not isinstance(value, str) or not value.strip(): return "Title unavailable"
+    value = value.strip()
+    match = re.match(r"^(.*), (The|An|A)(\s*\(\d{4}\))?$", value, re.IGNORECASE)
+    if match: return f"{match.group(2)} {match.group(1)}{match.group(3) or ''}"
+    return value
+
+# Use movie IDs to look up consistent, full display titles.
+catalog = model.movies.drop_duplicates("movieId").copy()
+catalog["display_title"] = catalog["display_title"].fillna(catalog["title"].map(display_title)) if "display_title" in catalog else catalog["title"].where(catalog["title"].notna(), catalog["clean_title"]).map(display_title)
+movie_titles = dict(zip(catalog["movieId"].astype(int), catalog["display_title"]))
+
+def result_title(movie):
+    mid = movie.get("movieId")
+    try:
+        if int(mid) in movie_titles: return movie_titles[int(mid)]
+    except (ValueError, TypeError): pass
+    return readable_title(movie.get("title") or movie.get("clean_title"))
+
+# Persist preferences separately from widgets that disappear between steps.
+st.session_state.count = max(1, min(5, int(st.session_state.count)))
+
+
+# Store anonymous list-level feedback locally; never treat it as movie ratings.
+DB = Path(__file__).resolve().parent / "feedback_v2.sqlite3"
+MODEL_VERSION = "v2-existing-recommender"
+MIN_FEEDBACK = 30
+
+def connect_feedback():
+    con = sqlite3.connect(DB, timeout=5)
+    con.execute("CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, timestamp TEXT, style TEXT, method TEXT, movie_ids TEXT, requested INTEGER, returned INTEGER, watched INTEGER, stars INTEGER, version TEXT)")
+    return con
+
+def save_feedback(fid, watched, stars):
+    rows = st.session_state.results
+    n = len(rows)
+    if not fid or not 1 <= n <= 5 or not isinstance(watched, int) or not 0 <= watched <= n or stars not in range(1, 6):
+        raise ValueError("Invalid feedback")
+    with connect_feedback() as con:
+        cur = con.execute("INSERT OR IGNORE INTO feedback VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (fid, datetime.now(timezone.utc).isoformat(), st.session_state.level, st.session_state.result_mode, json.dumps([int(m["movieId"]) for m in rows]), st.session_state.count, n, watched, stars, MODEL_VERSION))
+        return cur.rowcount == 1
+
+def feedback_exists(fid):
+    with connect_feedback() as con:
+        return con.execute("SELECT 1 FROM feedback WHERE id = ?", (fid,)).fetchone() is not None
+
+def start_over():
+    clear_results()
+    st.session_state.step = 1
+    st.session_state.mode = None
+    st.session_state.ratings = {}
+    for key in list(st.session_state):
+        if key.startswith("rate_") or key in ("count_widget", "runtime_widget", "level_selector", "search_movie", "search_rating", "movie_search_query"):
+            st.session_state.pop(key, None)
+
+def safe_text(value, default=""):
+    return value.strip() if isinstance(value, str) and value.strip() and value.lower() != "nan" else default
+
+def show_poster(movie):
+    url = safe_text(movie.get("poster_url"))
+    if url.startswith("https://"):
+        try:
+            st.image(url, use_container_width=True)
+            return
+        except Exception:
+            logging.warning("Poster could not be rendered")
+    st.caption("Poster unavailable")
+
+def fallback_explanation(movie):
+    source = movie.get("recommendation_source")
+    genres = safe_text(movie.get("genres"), "").replace("|", ", ")
+    if source == "Genre-based":
+        profile = model.genre_profile(st.session_state.ratings)
+        matched = [g for g in genres.split(", ") if profile.get("genre_" + g, 0) > 0]
+        reason = "Your ratings suggest an interest in " + ", ".join(matched) + ", which this movie shares." if matched else "This movie was ranked using the genre preferences inferred from your ratings."
+    elif source in ("Collaborative filtering", "Hybrid (CF + genre)"):
+        reason = "This movie was ranked using ratings from viewers with similar tastes."
+    else:
+        reason = "This movie was ranked using historical audience ratings in your selected discovery style, not personal preferences."
+    return reason + (f" Genres: {genres}." if genres else " Genre details are unavailable.")
+
+def render_results():
+    rows = st.session_state.results
+    st.subheader("Your movie matches")
+    st.caption(f"{st.session_state.level} · {st.session_state.runtime_choice} · {len(rows)} of {st.session_state.count} requested")
+    if not rows:
+        st.warning("No movies fit these settings. Try another discovery style or remove the viewing-time limit.")
+        return
+    if len(rows) < st.session_state.count:
+        st.info("Only these movies meet your filters. Adjust your preferences for more options.")
+    try:
+        api_key = st.secrets.get("GROQ_API_KEY")
+    except Exception:
+        api_key = None
+    liked = [movie_titles[mid] for mid, rating in st.session_state.ratings.items() if rating >= 3.5 and mid in movie_titles] if st.session_state.mode == "personal" else []
+    for i, movie in enumerate(rows, 1):
+        mid = int(movie["movieId"])
+        with st.container(border=True):
+            left, right = st.columns([1, 3], gap="large")
+            with left:
+                show_poster(movie)
+            with right:
+                st.subheader(f"{i}. {result_title(movie)}")
+                st.caption(f"{safe_text(movie.get('genres'), 'Genres unavailable').replace('|', ' · ')} · {format_runtime(movie.get('runtime'))}")
+                source = movie.get("recommendation_source", "")
+                st.caption(recommendation_label(source))
+                st.write(safe_text(movie.get("overview"), "Synopsis unavailable."))
+                if st.button("Why this movie?", key=f"explain_{mid}"):
+                    try:
+                        with st.spinner("Preparing your explanation..."):
+                            explanation, ai = explain(movie, liked if source != "Popularity baseline" else [], api_key)
+                        st.session_state.explanations[mid] = (explanation if ai and safe_text(explanation) else fallback_explanation(movie), bool(ai and safe_text(explanation)))
+                    except Exception:
+                        logging.exception("Explanation failed")
+                        st.session_state.explanations[mid] = (fallback_explanation(movie), False)
+                if mid in st.session_state.explanations:
+                    explanation, ai = st.session_state.explanations[mid]
+                    st.write(explanation)
+                    st.caption("AI-generated explanation" if ai else "Model-based explanation · AI unavailable")
+    render_feedback(len(rows))
+
+def render_feedback(n):
+    fid = st.session_state.feedback_id
+    if not fid:
+        fid = st.session_state.feedback_id = uuid.uuid4().hex
+    st.subheader("How did we do?")
+    st.caption("Optional feedback helps us improve. We store your list and answers without your name or contact details.")
+    try:
+        if feedback_exists(fid):
+            st.success("Thanks! Your feedback has been recorded.")
+            return
+    except Exception:
+        logging.exception("Feedback storage unavailable")
+        st.warning("Feedback storage is unavailable. Your matches are still available; try submitting later.")
+        return
+    with st.form(f"feedback_{fid}"):
+        watched = st.selectbox(f"How many of these {n} movies had you already watched?", [None] + list(range(n + 1)), format_func=lambda x: "Choose a number" if x is None else str(x))
+        stars = st.radio("Overall, how satisfied are you with these recommendations?", [1, 2, 3, 4, 5], index=None, horizontal=True, format_func=lambda x: f"{x} ★")
+        st.caption("1 = very dissatisfied · 5 = very satisfied")
+        if st.form_submit_button("Submit feedback", type="primary"):
+            if watched is None or stars is None:
+                st.warning("Choose both a watched count and an overall rating before submitting.")
+            else:
+                try:
+                    save_feedback(fid, watched, stars)
+                    st.rerun()
+                except Exception:
+                    logging.exception("Feedback save failed")
+                    st.error("We couldn't save your feedback. Please try again; your recommendations are unchanged.")
+
+def render_monitoring():
+    st.subheader("Model monitoring")
+    st.caption("For technical staff · Review satisfaction and discovery performance, investigate potential drift, and assess whether model improvements are needed.")
+    st.caption("Classroom demo: aggregate feedback only. This tab is not access-controlled. Local storage may reset on redeployment.")
+    threshold = st.slider("Average satisfaction benchmark", 1.0, 5.0, 4.0, 0.1, key="monitor_threshold")
+    try:
+        with connect_feedback() as con:
+            df = pd.read_sql_query("SELECT * FROM feedback", con)
+    except Exception:
+        logging.exception("Monitoring read failed")
+        st.error("Feedback data is unavailable. Contact the maintainer and retry; no performance assessment can be made.")
+        return
+    if df.empty:
+        st.info("No feedback yet. Submit feedback after a recommendation to populate this dashboard.")
+        return
+    df = df[(df.stars.between(1, 5)) & (df.returned.between(1, 5)) & (df.watched >= 0) & (df.watched <= df.returned)].copy()
+    if df.empty:
+        st.warning("No valid feedback records are available. Check the feedback store.")
+        return
+    avg = df.stars.mean()
+    watched_share = df.watched.sum() / df.returned.sum()
+    cols = st.columns(4)
+    for col, label, value in zip(cols, ["Average satisfaction", "Responses", "Already watched", "Not previously watched"], [f"{avg:.2f} / 5", len(df), f"{watched_share:.0%}", f"{1-watched_share:.0%}"]):
+        col.metric(label, value)
+    if len(df) < MIN_FEEDBACK:
+        st.info(f"Insufficient feedback ({len(df)}/{MIN_FEEDBACK}). Continue collecting responses before assessing performance.")
+    elif avg >= threshold:
+        st.success("Satisfaction meets the benchmark. Continue monitoring; this does not rule out drift.")
+    else:
+        st.error("Satisfaction is below the benchmark. Review feedback, data quality and changes in user preferences before deciding whether to update the model.")
+    st.caption("The 30-response minimum is a demo rule, not a statistical guarantee. Satisfaction alone cannot establish data drift.")
+    df["Watched share"] = pd.cut(df.watched / df.returned, [-0.01, 0, .5, .999999, 1], labels=["0%", "1–50%", "51–99%", "100%"])
+    st.markdown("**Satisfaction distribution**")
+    st.caption("Number of responses by overall star rating, grouped by previously watched share.")
+    dist = pd.crosstab(df.stars, df["Watched share"]).reindex(index=range(1, 6), columns=["0%", "1–50%", "51–99%", "100%"], fill_value=0)
+    st.bar_chart(dist)
+    st.markdown("**By discovery style**")
+    summary = df.groupby("style").stars.agg(["mean", "count"]).rename(columns={"mean": "Average stars", "count": "Responses"})
+    st.dataframe(summary.round(2), use_container_width=True)
+    st.bar_chart(summary[["Average stars"]])
+    st.markdown("**Satisfaction over time**")
+    df["day"] = pd.to_datetime(df.timestamp, errors="coerce", utc=True).dt.date
+    trend = df.groupby("day").stars.mean().rename("Average stars").to_frame()
+    if len(trend) >= 2:
+        trend["Benchmark"] = threshold
+        st.line_chart(trend)
+    else:
+        st.caption("Collect feedback on more than one day to see a trend.")
+    st.caption("Feedback is voluntary and list-level; it is not a movie rating or evidence of viewing caused by MovieMatch.")
+
+# Header
+st.title("🎬 MovieMatch")
+st.caption("From crowd favorites to hidden gems, discover movies worth watching.")
+with st.expander("About MovieMatch"):
+    st.markdown("**Great movies deserve to be discovered.** MovieMatch helps you explore movies you might otherwise overlook, while giving lesser-known titles more visibility.")
+    st.markdown("**How it works:** Rate at least 3 movies to match your taste, or explore without ratings. Choose your discovery level, viewing time, and up to 5 recommendations.")
+    st.markdown("**Data:** MovieLens latest-small: 100,836 ratings from 610 viewers across 9,742 movies. Known release years span 1902–2018; ratings were collected in 1996–2018. Additional details come from TMDb. Recent releases are not covered.")
+    st.markdown("**When to be careful:** Recommendations reflect historical ratings, not your current mood. New-user picks are not personalized, niche movies have limited feedback, and some details may be missing or outdated. AI explanations are suggestions, not verified movie facts.")
+
+tab1, tab2 = st.tabs(["Discover Movies", "Model Monitoring"])
+
+with tab1:
+
+    st.caption("For viewers · Find movies that fit your taste and how far you want to explore.")
+    # Keep the full results and feedback in the same viewer journey.
+    if st.session_state.show_results and st.session_state.results is not None and st.session_state.result_signature == current_signature():
+        render_results()
+        st.button("Adjust my preferences", on_click=adjust_preferences)
+        st.button("Start over", on_click=start_over)
+
+    # Onboarding screen
+    else:
+        step = st.session_state.step
+        bars = "".join(f'<span class="mm-bar {"active" if i <= step else ""}"></span>' for i in range(1, 4))
+        st.markdown(f'<div class="mm-progress"><div class="mm-progress-header"><span>Your discovery journey</span><strong>Step {step} of 3</strong></div><div class="mm-bars">{bars}</div></div>', unsafe_allow_html=True)
+
+        # Step 1: Choose mode
+        if step == 1:
+            st.subheader("How should we find your next movie?")
+
+            a, b = st.columns(2, gap="medium")
+            with a:
+                st.button("Match My Taste", key="mode_personal", type="primary" if st.session_state.mode == "personal" else "secondary", on_click=select_mode, args=("personal",), use_container_width=True)
+                st.caption("Rate movies you've watched")
+            with b:
+                st.button("Surprise Me", key="mode_beginner", type="primary" if st.session_state.mode == "beginner" else "secondary", on_click=select_mode, args=("beginner",), use_container_width=True)
+                st.caption("Explore without ratings")
+
+            st.write("")
+            nav, _ = st.columns([1, 3])
+            with nav:
+                st.button("Continue →", key="continue_step1", disabled=st.session_state.mode is None, on_click=next_step, use_container_width=True)
+
+        # Step 2: Discovery preferences
+        elif step == 2:
+            st.subheader("What are you in the mood for?")
+            st.caption("From familiar favorites to unexpected finds.")
+            descriptions = {
+                "Popular Picks": "150+ historical ratings. Familiar favorites with more audience feedback.",
+                "Under the Radar": "50–149 historical ratings. Established movies you may have overlooked.",
+                "Hidden Gems": "25–49 historical ratings. Less familiar titles with encouraging feedback.",
+                "Deep Cuts": "10–24 historical ratings. Niche discoveries with more uncertainty."
+            }
+            st.markdown("**Discovery style**")
+            if "level_selector" not in st.session_state:
+                st.session_state.level_selector = st.session_state.level
+            st.selectbox("Discovery style", list(DISCOVERY_BANDS), key="level_selector", on_change=update_level, label_visibility="collapsed")
+            st.caption(descriptions[st.session_state.level])
+            st.caption("Counts are MovieLens ratings, not worldwide views.")
+            st.divider()
+            st.markdown("**Make it yours**")
+            # Restore temporary widget keys every time this step is displayed.
+            if "runtime_widget" not in st.session_state:
+                st.session_state.runtime_widget = st.session_state.runtime_choice
+            if "count_widget" not in st.session_state:
+                st.session_state.count_widget = int(st.session_state.count)
+            a, b = st.columns(2, gap="large")
+            with a:
+                st.selectbox("Viewing time", ["No time limit", "90 minutes", "120 minutes", "180 minutes"], key="runtime_widget", on_change=sync_runtime, help="Choosing a time limit excludes movies with missing runtimes.")
+            with b:
+                st.selectbox("Number of movies", [1, 2, 3, 4, 5], key="count_widget", on_change=sync_count)
+            st.write("")
+            back, forward, _ = st.columns([1, 1, 3])
+            with back:
+                st.button("← Back", on_click=previous_step, use_container_width=True)
+            with forward:
+                st.button("Continue →", key="continue_step2", on_click=next_step, use_container_width=True)
+
+        # Step 3: Ratings and settings
+        else:
+            if st.session_state.mode == "personal":
+                st.subheader("Tell us what you've watched")
+                st.caption("Rate at least 3 movies to personalize your matches. Try including movies you liked and disliked (optional).")
+                query = st.text_input("Search a movie you've watched", placeholder="Search by title, e.g. The Matrix", key="movie_search_query", max_chars=120).strip()
+                # Search both the cleaned and original titles, without treating input as regex.
+                if len(query) >= 2:
+                    matches = catalog[(catalog["display_title"].str.contains(query, case=False, regex=False, na=False) | catalog["title"].fillna("").str.contains(query, case=False, regex=False, na=False))].sort_values("display_title").head(15)
+                    if matches.empty:
+                        st.info("No matching movie found. Try fewer words or another spelling.")
+                    else:
+                        ids = matches["movieId"].astype(int).tolist()
+                        selected = st.selectbox("Movie", ids, format_func=lambda mid: movie_titles[mid], key="search_movie")
+                        rating = st.selectbox("Your rating", [None] + [x/2 for x in range(10, 0, -1)], format_func=lambda x: "Choose a rating" if x is None else f"{x:g} ★", key="search_rating")
+                        st.button("Add rating", key="add_search", disabled=rating is None, on_click=add_search_rating, args=(selected, rating))
+                st.caption("Or choose from these familiar movies")
+
+                # Movie gallery
+                # Start with frequently rated movies so users can recognize titles more easily.
+                top_ids = model.popularity.sort_values("rating_count", ascending=False).head(20).index
+                gallery = catalog[catalog["movieId"].isin(top_ids)].set_index("movieId").reindex(top_ids).dropna(subset=["clean_title"]).reset_index()
+                choices = ["Not watched"] + [f"{x/2:g} ★" for x in range(10, 0, -1)]
+
+                for start in range(0, len(gallery), 5):
+                    cols = st.columns(5, gap="small")
+                    for col, (_, movie) in zip(cols, gallery.iloc[start:start+5].iterrows()):
+                        mid = int(movie["movieId"])
+                        with col:
+                            show_poster(movie)
+
+                            st.write(movie_titles.get(mid, "Title unavailable"))
+                            key = f"rate_{mid}"
+                            # Restore saved ratings when the gallery is shown again.
+                            if key not in st.session_state:
+                                existing = st.session_state.ratings.get(mid)
+                                st.session_state[key] = f"{existing:g} ★" if existing else "Not watched"
+
+                            st.selectbox("Rating", choices, key=key, label_visibility="collapsed", on_change=update_rating, args=(mid,))
+
+                # Compact rating progress
+                count_rated = len(st.session_state.ratings)
+                st.markdown("**Your ratings**")
+                st.progress(min(count_rated / 3, 1.0))
+                if count_rated >= 3:
+                    st.caption(f"✓ {count_rated} movies rated · Ready for personalized matches")
+                else:
+                    remaining = 3 - count_rated
+                    st.caption(f"{count_rated} of 3 movies rated · Rate {remaining} more {'movie' if remaining == 1 else 'movies'} to continue")
+
+                if count_rated:
+                    with st.expander("Review your ratings"):
+                        for mid, value in list(st.session_state.ratings.items()):
+                            left, right = st.columns([5, 1])
+                            left.write(f"{movie_titles.get(mid, mid)} — {value:g} ★")
+                            right.button("Remove", key=f"remove_{mid}", on_click=remove_rating, args=(mid,))
+
+            # Compact preference summary
+            st.markdown("**Your movie night**")
+            viewing = "Any length" if st.session_state.runtime_choice == "No time limit" else st.session_state.runtime_choice
+            st.write(f"{st.session_state.level} · {viewing} · {st.session_state.count} {'movie' if st.session_state.count == 1 else 'movies'}")
+            st.caption("Personalized using your ratings" if st.session_state.mode == "personal" else "General picks based on historical audience ratings")
+
+            st.write("")
+            back, generate, _ = st.columns([1, 2, 2])
+            with back:
+                st.button("← Back", on_click=previous_step, use_container_width=True)
+
+            with generate:
+                # Only the personalized path requires at least three ratings.
+                ready = st.session_state.mode == "beginner" or len(st.session_state.ratings) >= 3
+
+                if st.button("Find My Matches", type="primary", disabled=not ready, use_container_width=True):
+                    ratings = st.session_state.ratings.copy() if st.session_state.mode == "personal" else None
+                    requested = int(st.session_state.count)
+                    st.session_state.count = requested
+                    runtime = None if st.session_state.runtime_choice == "No time limit" else int(st.session_state.runtime_choice.split()[0])
+
+                    try:
+                        with st.spinner("Finding your movie matches..."):
+                            results, method = model.recommend(ratings, level=st.session_state.level, n=requested, max_runtime=runtime)
+                        # Check the returned results before showing them as successful matches.
+                        if results is None or not isinstance(results, pd.DataFrame):
+                            raise ValueError("The recommendation engine returned no usable results.")
+                        if "movieId" not in results.columns:
+                            raise ValueError("The recommendation results are missing movie identifiers.")
+                        results = results.dropna(subset=["movieId"]).drop_duplicates("movieId").head(requested)
+                        st.session_state.results = results.to_dict("records")
+                        st.session_state.result_mode = method
+                        st.session_state.result_signature = current_signature()
+                        st.session_state.explanations = {}
+                        st.session_state.show_results = True
+                        st.session_state.feedback_id = uuid.uuid4().hex
+                        st.rerun()
+                    except Exception as e:
+                        clear_results()
+                        logging.exception("MovieMatch recommendation failure")
+                        st.error("We couldn't generate your matches right now. Try a different discovery level or a longer viewing time, then try again. If the problem continues, refresh the app.")
+
+with tab2:
+    render_monitoring()
