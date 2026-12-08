@@ -77,6 +77,22 @@ div.st-key-mode_personal button p, div.st-key-mode_beginner button p {font-size:
 .mm-hero h2 {font-size:2rem;margin:0 0 .5rem;}
 .mm-hero p {margin:0;}
 @media(max-width:600px){.mm-hero{gap:1rem;padding:1rem}.mm-hero h2{font-size:1.4rem}}
+
+.mm-progress {max-width:none;width:100%;}
+.mm-cinema {position:relative;overflow:hidden;min-height:260px;display:grid;place-items:center;text-align:center;border-radius:20px;padding:3rem 1.5rem;background:radial-gradient(ellipse at center,#a05b6c 0%,#873247 43%,#542435 100%);isolation:isolate;}
+.mm-cinema:before,.mm-cinema:after {content:"";position:absolute;top:0;bottom:0;width:24%;z-index:-1;background:repeating-linear-gradient(95deg,#431b2a66 0%,#a45b7044 15%,#50203088 28%);mask-image:linear-gradient(to right,black,transparent);}
+.mm-cinema:before {left:0;} .mm-cinema:after {right:0;transform:scaleX(-1);}
+.mm-cinema h1 {font-family:Georgia,serif;font-size:clamp(2rem,4vw,3.4rem);font-weight:500;color:#fff5e8!important;margin:0 0 .65rem;letter-spacing:-.035em;}
+.mm-cinema p {color:#f4e3e6!important;margin:0;font-size:1.05rem;}
+.mm-section {display:flex;align-items:center;gap:.7rem;margin:1.8rem 0 .4rem;}
+.mm-section span {background:#873247;color:white;border-radius:50%;width:30px;height:30px;display:grid;place-items:center;font-weight:600;flex:none;}
+.mm-section h2 {font-size:1.5rem;margin:0;padding:0;}
+.mm-card {border:1px solid #ded6cd;background:#fffdfa;border-radius:12px;padding:1rem 1.1rem;min-height:115px;}
+.mm-card h3 {font-size:1rem;margin:.2rem 0;padding:0;}.mm-card p {font-size:.92rem;margin:.35rem 0 0;}.mm-card small {color:#776960;}.mm-icon {color:#873247;font-size:1.35rem;}
+.mm-spectrum-label {display:flex;justify-content:space-between;font-size:.8rem;color:#746d66;}.mm-spectrum {height:7px;border-radius:8px;background:linear-gradient(90deg,#e0cbd0,#873247);margin:.4rem 0 .8rem;}
+.stApp div[class*="st-key-finding_"] button[kind="primary"] {background:#f5e9ec!important;border:2px solid #873247!important;}
+.stApp div[class*="st-key-finding_"] button[kind="primary"] * {color:#873247!important;-webkit-text-fill-color:#873247!important;}
+.stApp div[class*="st-key-finding_"] button p {white-space:pre-line;text-align:left;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -436,59 +452,97 @@ def render_monitoring():
         st.caption("Feedback is voluntary and list-level; it is not a movie rating or evidence of viewing caused by MovieMatch.")
 
 # The overview uses saved offline experiment results, not live feedback.
+def section_heading(number, title):
+    st.markdown(f'<div class="mm-section"><span>{number}</span><h2>{title}</h2></div>', unsafe_allow_html=True)
+
+
+def overview_card(icon, title, text, subtitle=""):
+    st.markdown(f'<div class="mm-card"><span class="mm-icon">{icon}</span><h3>{title}</h3>{f"<small>{subtitle}</small>" if subtitle else ""}<p>{text}</p></div>', unsafe_allow_html=True)
+
+
 def render_overview():
-    st.markdown('<div class="mm-hero"><div style="flex:1"><h2>Beyond the blockbusters.</h2><p>Find movies that match your taste, not just what is popular.</p></div><img alt="Popcorn and cinema tickets" src="data:image/webp;base64,IMAGE_DATA"></div>', unsafe_allow_html=True)
-    left, right = st.columns(2, gap="large")
+    # The cinema-inspired banner uses CSS, so it does not depend on an external image.
+    st.markdown('<div class="mm-cinema"><div><h1>Beyond the blockbusters.</h1><p>Find movies that match your taste, not just what&#39;s popular.</p></div></div>', unsafe_allow_html=True)
+    section_heading(1, "Purpose")
+    a, b = st.columns(2)
+    with a:
+        overview_card("▣", "For streaming platforms", "Unlock more value from acquired and licensed movies by connecting overlooked titles with relevant audiences and creating opportunities for viewer retention.")
+    with b:
+        overview_card("◎", "For viewers", "Spend less time browsing and discover movies that reflect your interests, whether you prefer crowd favorites or something different.")
+
+    section_heading(2, "How recommendations work")
+    left, right = st.columns([1, 1], gap="large")
     with left:
-        st.subheader("For streaming platforms")
-        st.write("Make better use of acquired and licensed movies by connecting overlooked titles with relevant audiences. More meaningful discovery could also help retain viewers.")
+        overview_card("▥", "Popularity", "Ranks movies using average ratings and rating counts.", "Baseline model")
+        overview_card("◎", "Similar viewers", "Learns from up to 20 viewers using adjusted Pearson correlation.", "Collaborative filtering · KNN")
+        overview_card("◇", "Genre matching", "Matches genres you like and dislike using cosine similarity.", "Content-based filtering")
+        st.markdown("**Our final approach**")
+        st.latex(r"S=\alpha S_{CF}+(1-\alpha)S_{Genre}")
+        st.caption("Both scores are normalized to 0–1.")
+        st.markdown("**Selected weight: α = 1.0**")
+        st.write("Validation favored collaborative filtering. Genre matching and popularity remain fallbacks.")
     with right:
-        st.subheader("For viewers")
-        st.write("Spend less time browsing and find movies that reflect your interests, whether you want a familiar favorite or something different.")
-    a, b, c = st.columns(3)
-    a.metric("Movies", "9,742")
-    b.metric("Historical viewers", "610")
-    c.metric("Ratings", "100,836")
+        st.markdown("**From preferences to matches**")
+        st.graphviz_chart('''digraph {
+          graph [bgcolor="transparent", rankdir=TB, nodesep=.25, ranksep=.45];
+          node [shape=box, style="rounded,filled", fontname="Arial", fontsize=11, color="#B99BA2", fillcolor="#F0E6E5", fontcolor="#51313B", margin=".15,.10"];
+          edge [color="#A98D94", fontname="Arial", fontsize=9, fontcolor="#62564E"];
+          Start [label="Choose your experience", fillcolor="#873247", fontcolor="white"];
+          P [label="Popularity"]; C [label="Collaborative filtering", fillcolor="#873247", fontcolor="white"];
+          G [label="Genre matching"]; F [label="Eligible movies\\nDiscovery style · Viewing time"];
+          M [label="Your movie matches", fillcolor="#873247", fontcolor="white"];
+          Start -> P [label="Surprise Me"]; Start -> C [label="Match My Taste"];
+          C -> G [label="No peer score"]; G -> P [label="No genre signal"];
+          C -> F [label="Score available"]; G -> F [label="Signal available"]; P -> F; F -> M;
+        }''')
+        st.caption("Eligibility filters restrict the catalog before ranking. Fallbacks can apply to individual movies.")
+    st.markdown("**Our data**")
+    a,b,c = st.columns(3)
+    a.metric("Movies", "9,742"); b.metric("Historical viewers", "610"); c.metric("Ratings", "100,836")
     st.caption("MovieLens latest-small · Known releases: 1902–2018 · Ratings: 1996–2018 · Movie details: TMDb")
-    st.divider()
-    st.subheader("Discover on your own terms")
-    st.write("Match My Taste uses at least three movie ratings. Surprise Me needs no ratings. Both let you choose your viewing time, number of movies and discovery style.")
-    descriptions = {"Popular Picks":"Follow the crowd", "Under the Radar":"Explore overlooked favorites", "Hidden Gems":"Find lesser-known titles", "Deep Cuts":"Try niche discoveries"}
+    st.markdown("**Discover on your own terms**")
+    st.write("Match My Taste uses at least three ratings. Surprise Me needs none. Both let you choose viewing time, number of movies and discovery style.")
+    st.markdown('<div class="mm-spectrum-label"><span>Follow the crowd</span><span>Explore something different</span></div><div class="mm-spectrum"></div>', unsafe_allow_html=True)
+    descriptions = {"Popular Picks":"Crowd favorites", "Under the Radar":"Overlooked favorites", "Hidden Gems":"Lesser-known titles", "Deep Cuts":"Niche discoveries"}
     for col, name in zip(st.columns(4), descriptions):
         lo, hi = DISCOVERY_BANDS[name]
         share = f"{lo/610:.1%}+" if hi == float("inf") else f"{lo/610:.1%}–{hi/610:.1%}"
         count = f"{lo}+" if hi == float("inf") else f"{lo}–{hi}"
         with col:
             st.markdown(f"**{name}**")
-            st.write(descriptions[name])
-            st.caption(f"{count} ratings · {share}")
-    st.caption("Percentages are shares of historical MovieLens users who rated a title, not actual viewership.")
-    st.divider()
-    st.subheader("More movies, more opportunities")
-    st.write("Personalized rankings expose different titles to different viewers. In our offline experiments, broader coverage came with some loss of relevance.")
-    a,b = st.columns(2)
-    a.metric("Hidden Gems · distinct titles", "147 vs 6", "24.5× baseline", delta_color="off")
-    b.metric("Hidden Gems · Precision@5", "64.3% vs 68.9%", "−4.6 percentage points", delta_color="off")
-    coverage = pd.DataFrame({"Popularity":[77.8,4.2,2.3,1.0],"MovieMatch":[100,68.9,57.2,36.6]}, index=["Popular Picks","Under the Radar","Hidden Gems","Deep Cuts"])
-    st.markdown("**Catalog coverage (%)**")
-    st.bar_chart(coverage, color=["#B9AEA5", "#8F3547"], stack=False, height=250)
-    st.caption("Separate validation experiment, quality threshold 3.5. Coverage is the share of eligible titles recommended across users.")
-    st.markdown("**Overall relevance (%)**")
-    st.bar_chart(pd.DataFrame({"Popularity":[77.61,10.75],"MovieMatch":[66.74,10.26]}, index=["Precision@5","Recall@5"]), color=["#B9AEA5","#8F3547"], stack=False, height=200)
-    st.caption("Held-out test ratings. Precision measures relevant picks; recall measures liked titles recovered. Exposure is not evidence of actual viewing or retention.")
-    st.divider()
-    st.subheader("How recommendations work")
-    for col, title, desc in zip(st.columns(3), ["Popularity", "Similar viewers (KNN)", "Genre matching"], ["Weighted average ratings account for limited feedback.", "Up to 20 peers selected using adjusted Pearson correlation.", "Cosine similarity matches genres you like and dislike."]):
-        col.markdown(f"**{title}**")
-        col.write(desc)
-    with st.expander("Model selection and fallbacks", expanded=False):
-        st.latex(r"S=\alpha S_{CF}+(1-\alpha)S_{Genre}")
-        st.caption("Scores are normalized to 0–1. Validation selected alpha = 1; genre matching remains a fallback.")
-        st.line_chart(pd.DataFrame({"Precision@5 (%)":[56.04,60.66,63.30,65.05,67.91]},index=pd.Index([0,.25,.5,.75,1],name="CF weight")), color="#8F3547", height=220)
-        st.graphviz_chart('digraph { rankdir=TB; node [shape=box style="rounded,filled" fillcolor="#F0EBE4" color="#8F3547"]; Start [label="Choose your experience"]; Start -> Popularity [label="Surprise Me"]; Start -> CF [label="Match My Taste"]; CF -> Genre [label="No peer score"]; Genre -> Popularity [label="No genre signal"]; CF -> Matches [label="Score available"]; Genre -> Matches [label="Signal available"]; Popularity -> Matches; Matches [label="Apply discovery and time filters / return matches"]; }')
-        st.caption("Fallbacks may apply per movie. If Groq is unavailable, a model-based explanation is used instead.")
-    st.subheader("What to keep in mind")
-    st.write("Historical ratings end in 2018 and reflect popularity bias. Niche tastes and sparse ratings can reduce reliability. Feedback helps flag potential deterioration, but does not prove drift. AI explanations are not verified movie facts.")
+            st.caption(descriptions[name])
+            st.markdown(f"**{share}**")
+            st.caption(f"{count} ratings")
+    st.caption("Share of historical MovieLens viewers who rated a title, not actual viewership.")
+
+    section_heading(3, "Results")
+    st.write("Broader catalog exposure, with a measurable trade-off in recommendation relevance.")
+    # Show one finding at a time; coverage is the main business objective.
+    if "overview_finding" not in st.session_state: st.session_state.overview_finding = "coverage"
+    left,right = st.columns([1,2], gap="large")
+    with left:
+        for key, label in [("coverage","Catalog coverage · 24.5×\n\nAs many distinct Hidden Gems"),("relevance","Recommendation relevance · 66.7%\n\nOverall Precision@5"),("selection","Model selection · α = 1\n\nPreferred CF weight")]:
+            st.button(label, key=f"finding_{key}", type="primary" if st.session_state.overview_finding == key else "secondary", on_click=lambda k=key: st.session_state.update(overview_finding=k), use_container_width=True)
+    with right:
+        finding = st.session_state.overview_finding
+        if finding == "coverage":
+            st.markdown("**Catalog coverage by discovery style (%)**")
+            st.bar_chart(pd.DataFrame({"Popularity":[77.8,4.2,2.3,1.0],"MovieMatch":[100,68.9,57.2,36.6]}, index=list(descriptions)), color=["#B9AEA5", "#873247"], stack=False, height=280)
+            st.write("147 distinct Hidden Gems versus 6 for popularity; precision was 64.3% versus 68.9%.")
+            st.caption("Discovery validation, quality threshold 3.5. Coverage measures eligible titles surfaced across users, not actual views.")
+        elif finding == "relevance":
+            st.markdown("**Performance against the baseline (%)**")
+            st.bar_chart(pd.DataFrame({"Popularity":[77.61,10.75],"MovieMatch":[66.74,10.26]}, index=["Precision@5","Recall@5"]), color=["#B9AEA5","#873247"], stack=False, height=280)
+            st.write("Popularity performed better overall. Personalized ranking offers broader exposure at some cost to relevance.")
+            st.caption("Held-out test ratings. Precision measures relevant picks; recall measures liked titles recovered.")
+        else:
+            st.markdown("**Selecting the collaborative filtering weight**")
+            st.line_chart(pd.DataFrame({"Precision@5 (%)":[56.04,60.66,63.30,65.05,67.91]}, index=pd.Index([0,.25,.5,.75,1],name="CF weight")), color="#873247", height=280)
+            st.caption("Validation results across five weights; α = 1 achieved the highest precision.")
+    st.caption("Offline results do not establish improvements in actual engagement, revenue or retention.")
+    section_heading(4, "Responsible implementation")
+    for col, card in zip(st.columns(3), [("▤","Data limitations","Historical ratings end in 2018; popularity bias and changing tastes can affect relevance."),("◇","Defensive design","Input checks, recommendation fallbacks and model-based explanations when Groq fails."),("↗","Model monitoring","Viewer feedback helps identify potential deterioration, but does not prove drift.")]):
+        with col: overview_card(*card)
     st.button("Discover Movies →", type="primary", on_click=open_discovery)
 
 # Keep navigation separate from preference cards and preserve the viewer journey.
@@ -498,11 +552,15 @@ def open_discovery():
 
 st.sidebar.title("MovieMatch")
 page = st.sidebar.radio("Navigate", ["Overview", "Discover Movies (For viewers)", "Model Monitoring (For technical staff)"], key="page_nav", label_visibility="collapsed", on_change=request_top)
-st.sidebar.caption("Version 3.0")
+st.sidebar.divider()
+st.sidebar.markdown("**Data sources**")
+st.sidebar.caption("MovieLens · Ratings 1996–2018\n\nTMDb · Movie details")
+st.sidebar.divider()
+st.sidebar.markdown("**Project team**")
+st.sidebar.caption("Miya Hu · Leon Pan · Paula Liao")
 if st.session_state.pop("scroll_top", False):
     components.html("""<script>try {const d=window.parent.document; const e=d.querySelector('[data-testid=stMain]'); if(e)e.scrollTo(0,0); window.parent.scrollTo(0,0);} catch(e) {}</script>""", height=0)
 if page == "Overview":
-    st.title("Overview")
     render_overview()
 elif page == "Discover Movies (For viewers)":
     st.title("Discover Movies")
